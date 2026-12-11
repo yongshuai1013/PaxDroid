@@ -259,7 +259,8 @@ public class MainActivity extends Activity {
                 if (fbFlipsSeen == flipsAtWake) {
                     append("input: wake flips stalled at "
                         + flipsAtWake
-                        + ", forcing redraw via HOME intent\n");
+                        + ", resending POWER + HOME intent\n");
+                    sendKey(116);
                     goHome();
                 } else {
                     append("input: wake flips resumed ("
@@ -1337,17 +1338,21 @@ public class MainActivity extends Activity {
         try {
             File f = new File(guestRoot(),
                 "system/usr/keylayout/guest-touch.kl");
-            String kl = "key 158 BACK WAKE_DROPPED\n"
+            String kl = "key 158 BACK WAKE\n"
                 + "key 172 HOME WAKE\n"
                 + "key 102 HOME WAKE\n"
-                + "key 139 MENU WAKE_DROPPED\n"
-                + "key 217 SEARCH WAKE_DROPPED\n"
+                + "key 139 MENU WAKE\n"
+                + "key 217 SEARCH WAKE\n"
                 + "key 114 VOLUME_DOWN WAKE\n"
                 + "key 115 VOLUME_UP WAKE\n"
-                // WAKE_DROPPED: wake press must not be
-                // delivered as a second sleep toggle
-                // (0.7.5 wake flips stalled at 237).
-                + "key 116 POWER WAKE_DROPPED\n";
+                // 0.7.6 field: POWER WAKE_DROPPED blanked
+                // SF (flip108 nz1=0) but wake press never
+                // resumed flips (stalled at 108, guest
+                // alive, Contacts Displayed) -- GB
+                // KeyLayoutMap predates WAKE_DROPPED
+                // (ICS), flag not honoured as wake.
+                // Plain WAKE as in stock qwerty.kl.
+                + "key 116 POWER WAKE\n";
             if (f.isFile() && f.length() == kl.length()) {
                 append("taming: guest-touch.kl already seeded\n");
                 return;
@@ -1398,14 +1403,22 @@ public class MainActivity extends Activity {
             db.execSQL("CREATE TABLE IF NOT EXISTS bluetooth_devices"
                 + " (_id INTEGER PRIMARY KEY,name TEXT,addr TEXT,"
                 + "channel INTEGER,type INTEGER);");
-            db.execSQL("INSERT INTO secure(name,value) SELECT"
-                + " 'device_provisioned','1' WHERE NOT EXISTS"
-                + " (SELECT 1 FROM secure WHERE"
-                + " name='device_provisioned');");
-            db.execSQL("INSERT INTO secure(name,value) SELECT"
-                + " 'lock_screen_disabled','0' WHERE NOT EXISTS"
-                + " (SELECT 1 FROM secure WHERE"
-                + " name='lock_screen_disabled');");
+            // 0.7.6 field: injection timing was fixed (line
+            // 826, after PMS bootCompleted) yet UsbService
+            // still "Device not provisioned" and no
+            // keyguard. Provider loadSettings defaults
+            // device_provisioned to '0', so fill-if-absent
+            // never overwrote it, and post-boot direct db
+            // write fires no ContentObserver -- keyguard
+            // keeps its cached 0. Force REPLACE pre-boot so
+            // keyguard reads 1 at construction. Not a user
+            // setting; wizard is parked by design.
+            db.execSQL("INSERT OR REPLACE INTO"
+                + " secure(name,value) VALUES"
+                + "('device_provisioned','1')");
+            db.execSQL("INSERT OR REPLACE INTO"
+                + " secure(name,value) VALUES"
+                + "('lock_screen_disabled','0')");
             if (db.getVersion() == 0) db.setVersion(57);
             db.close();
             append("taming: settings.db "
