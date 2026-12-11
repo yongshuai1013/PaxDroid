@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
                 long freeMb = Runtime.getRuntime().freeMemory()
                     / (1024 * 1024);
                 statusView.setText("stage2 / " + state
-                    + " / 0.3.3-stage2 / free " + freeMb + "MB");
+                    + " / 0.3.4-stage2 / free " + freeMb + "MB");
             }
         });
     }
@@ -153,10 +153,10 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(0xFF1A1A1A);
         bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        Button menu = new Button(this);
-        menu.setText("Menu");
         Button logBtn = new Button(this);
         logBtn.setText("Log");
+        Button fullBtn = new Button(this);
+        fullBtn.setText("Full");
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.HORIZONTAL);
         center.setGravity(android.view.Gravity.CENTER);
@@ -174,10 +174,10 @@ public class MainActivity extends Activity {
         setLampDrawable(0xFFD32F2F);
         center.addView(title);
         center.addView(lampView);
-        bar.addView(menu);
+        bar.addView(logBtn);
         bar.addView(center, new LinearLayout.LayoutParams(
             0, -2, 1f));
-        bar.addView(logBtn);
+        bar.addView(fullBtn);
         bottomBar = bar;
         android.widget.FrameLayout.LayoutParams blp =
             new android.widget.FrameLayout.LayoutParams(-1,
@@ -186,10 +186,22 @@ public class MainActivity extends Activity {
         root.addView(bar, blp);
         setContentView(root);
         setStatus("not running");
-        menu.setOnClickListener(new View.OnClickListener() {
+        // Tap the center PaxDroid name/icon (lamp at its
+        // right) to pop the menu panel up, SENSES shape.
+        center.setClickable(true);
+        center.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 panelView.setVisibility(panelView.getVisibility()
                     == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+        });
+        fullBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int vis = statusView.getVisibility() == View.VISIBLE
+                    ? View.GONE : View.VISIBLE;
+                statusView.setVisibility(vis);
+                panelView.setVisibility(View.GONE);
+                logScroll.setVisibility(View.GONE);
             }
         });
         logBtn.setOnClickListener(new View.OnClickListener() {
@@ -235,7 +247,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.3-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.4-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "

@@ -118,7 +118,8 @@ guest process exits.
 
 Layout (SENSES-shaped, written from scratch): guest frame
 fills the screen, small status line top-left, bottom control
-bar (Menu | PaxDroid + lamp | Log), expandable panel above it
+bar (Log | PaxDroid + lamp | Full; tapping the center
+name/icon pops the menu panel up), expandable panel above it
 with the real actions only (firmware import, start, stop,
 copy log, fullscreen toggle). Log view toggles from the bar
 and auto-shows on failure. No unimplemented buttons.
