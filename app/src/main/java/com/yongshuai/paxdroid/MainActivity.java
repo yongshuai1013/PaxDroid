@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private volatile String guestState = "not running";
 
     private volatile boolean sawBootCompleted;
+    private volatile boolean tracesDumped;
     private volatile int launcherPid;
     private final java.util.Set<String> servicesSeen =
         java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
@@ -881,7 +882,17 @@ public class MainActivity extends Activity {
             "GoogleServicesFramework", "OneTimeInitializer",
             "GoogleCalendarSyncAdapter",
             "GoogleContactsSyncAdapter",
-            "GoogleBackupTransport"};
+            "GoogleBackupTransport",
+            // 0.5.19 field: storm moved to the remaining
+            // BOOT_COMPLETED receivers (Mms code=2 age=83s,
+            // SystemUI restart code=17, both delivered to
+            // system_server never replied, txns froze 2885,
+            // Watchdog dumpKernelStacks). Park the
+            // non-essential receivers too; SystemUI itself
+            // stays (status bar), its restart was fallout.
+            "Mms", "Email", "Bluetooth", "Gallery3D",
+            "VoiceDialer", "Protips", "Nfc", "DeskClock",
+            "NetworkLocation"};
         for (int i = 0; i < apps.length; i++) {
             String[] exts = {".apk", ".odex"};
             for (int j = 0; j < exts.length; j++) {
@@ -1520,6 +1531,7 @@ public class MainActivity extends Activity {
             sawAddService = false;
             sawReply = false;
             sawBootCompleted = false;
+            tracesDumped = false;
             launcherPid = 0;
             servicesSeen.clear();
             fbFrames = 0;
@@ -1777,6 +1789,18 @@ public class MainActivity extends Activity {
                         + " services=" + servicesSeen.size()
                         + "\n");
                     saveLog();
+                    // 0.5.19 field log ended at Watchdog
+                    // dumpKernelStacks before stand end, so
+                    // the traces dump never ran. Dump as
+                    // soon as traces appear during stand.
+                    File traces = new File(guestRoot(),
+                        "data/anr/traces.txt");
+                    if (traces.isFile() && traces.length() > 0
+                            && !tracesDumped) {
+                        tracesDumped = true;
+                        dumpAnrTraces();
+                        saveLog();
+                    }
                     if (!isAlive(zyProc)) { stood = false; break; }
                 }
                 dumpAnrTraces();
