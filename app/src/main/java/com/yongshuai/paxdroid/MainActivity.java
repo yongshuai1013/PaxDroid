@@ -1376,7 +1376,8 @@ public class MainActivity extends Activity {
             fbHasGoodFrame = false;
             fbNonZeroPx = 0;
             guestStartMs = System.currentTimeMillis();
-            append("\n== stage 2 start ==\n");
+            append("\n== stage 2 start == PaxDroid "
+                + versionName() + "\n");
             setLamp(0xFFF9A825, "starting");
             ensureSkeleton();
             ensureNoSetupWizard();
@@ -1558,6 +1559,33 @@ public class MainActivity extends Activity {
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
                 pass ? "desktop criteria met" : "stage 2 failed");
             saveLog();
+            // Stand test (stage 2 first milestone): after PASS,
+            // watch the desktop stand for 5 minutes, one line
+            // every 30s. Guest keeps running either way; Stop
+            // kills zygote and ends this loop as a stand fail
+            // only if it happens before the user pressed Stop
+            // is indistinguishable here, so a death line is
+            // evidence, not a verdict change.
+            if (pass) {
+                boolean stood = true;
+                for (int s = 30; s <= 300; s += 30) {
+                    Thread.sleep(30000);
+                    append("stand t=" + s + "s zygote="
+                        + isAlive(zyProc)
+                        + " bootCompleted=" + sawBootCompleted
+                        + " fbPx=" + fbNonZeroPx
+                        + " services=" + servicesSeen.size()
+                        + "\n");
+                    saveLog();
+                    if (!isAlive(zyProc)) { stood = false; break; }
+                }
+                append("stand judgement: "
+                    + (stood ? "PASS 300s" : "FAIL zygote died")
+                    + "\n");
+                if (!stood) setLamp(0xFFD32F2F,
+                    "desktop fell during stand test");
+                saveLog();
+            }
         } catch (Exception e) {
             append("[stage2 failed: " + e + "]\n");
             setLamp(0xFFD32F2F, "stage 2 exception");
