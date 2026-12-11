@@ -40,6 +40,8 @@ public class MainActivity extends Activity {
     private ImageView fbView;
     private volatile long fbNonZeroPx;
     private volatile long fbFrames;
+    private volatile boolean fbPreviewRunning;
+    private volatile boolean fbHasGoodFrame;
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
 
@@ -665,6 +667,17 @@ public class MainActivity extends Activity {
             append("framebuffer backing file present: dev/graphics/fb0 "
                 + fb.length() + " bytes\n");
         }
+        // Flip file must exist before guest qemu opens it
+        // (fb_show_page opens O_RDWR, no O_CREAT: a missing
+        // file means flips are never recorded and preview
+        // stays on page 0). Reset it each start so a stale
+        // page/count from a previous run cannot point the
+        // preview at a blank page (0.5.7 desktop flashed
+        // once, then black at fbPx=105372 PASS).
+        java.io.FileOutputStream ff = new java.io.FileOutputStream(
+            new File(getFilesDir(), "fb-flip"));
+        ff.write(new byte[16]);
+        ff.close();
     }
 
     // ---- stage 2 helpers ----
@@ -1187,17 +1200,40 @@ public class MainActivity extends Activity {
     }
 
     // True-pixel fb preview: poll the fb0 backing file, decode
-    // RGB565, show it. No decoration, no overlay.
+    // RGB565, show it. No decoration, no overlay. Runs for the
+    // whole guest lifetime (not just until judgement): the
+    // desktop must stay on screen after PASS, 5-minute stand
+    // is the stage-2 milestone.
+    //
+    // 0.5.7 field: green lamp, fbPx=105372, PASS, but desktop
+    // "flashed once" then black. Cause in this loop: it always
+    // displayed the flip-file page, and when that page was
+    // blank it counted the OTHER page's pixels into fbPx yet
+    // still put the black page on screen. Fix: decode both
+    // pages, display a page that actually has a frame, and
+    // never replace a good frame with an all-black one.
     private void startFbPreview() {
+        if (fbPreviewRunning) return;
+        fbPreviewRunning = true;
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 File fb = new File(guestRoot(), "dev/graphics/fb0");
-                byte[] buf = new byte[480 * 800 * 2 * 2];
+                File flipFile = new File(getFilesDir(), "fb-flip");
+                final int pageBytes = 480 * 800 * 2;
+                byte[] buf = new byte[pageBytes * 2];
+                int[] px = new int[480 * 800];
+                String lastState = "";
                 while (propRunning) {
                     try {
-                        Thread.sleep(700);
+                        Thread.sleep(300);
                         if (!fb.exists() || fb.length() < buf.length)
                             continue;
+                        // Flip state before and after reading the
+                        // backing file: if a flip lands mid-read
+                        // the page index no longer matches the
+                        // bytes, so skip this tick instead of
+                        // showing the page being drawn/cleared.
+                        long[] before = readFlip(flipFile);
                         FileInputStream in = new FileInputStream(fb);
                         int got = 0;
                         while (got < buf.length) {
@@ -1207,40 +1243,46 @@ public class MainActivity extends Activity {
                         }
                         in.close();
                         if (got < buf.length) continue;
-                        // Flip file: {magic,page,count,pages} LE;
-                        // fall back to whichever page has pixels.
-                        int page = 0;
-                        try {
-                            FileInputStream ff = new FileInputStream(
-                                new File(getFilesDir(), "fb-flip"));
-                            byte[] w = new byte[16];
-                            if (ff.read(w) == 16)
-                                page = w[4] & 1;
-                            ff.close();
-                        } catch (Exception ignored) {}
-                        int off = page * 480 * 800 * 2;
-                        int[] px = new int[480 * 800];
-                        long nz = 0;
+                        long[] after = readFlip(flipFile);
+                        if (before[1] != after[1]) continue;
+                        int flipPage = (int) (after[0] & 1);
+                        long[] nz = new long[2];
+                        for (int pg = 0; pg < 2; pg++) {
+                            int off = pg * pageBytes;
+                            for (int i = 0; i < pageBytes; i += 2)
+                                if (buf[off + i] != 0
+                                        || buf[off + i + 1] != 0)
+                                    nz[pg]++;
+                        }
+                        // Display the flip page when it has a
+                        // frame; otherwise the other page if it
+                        // has one (flip semantics / cleared back
+                        // buffer must not black the screen).
+                        int show = flipPage;
+                        if (nz[show] == 0 && nz[1 - show] > 0)
+                            show = 1 - show;
+                        String state = "flipPage=" + flipPage
+                            + " flips=" + after[1]
+                            + " nz0=" + nz[0] + " nz1=" + nz[1]
+                            + " show=" + show;
+                        if (!state.equals(lastState)) {
+                            lastState = state;
+                            append("fb preview: " + state + "\n");
+                        }
+                        if (nz[show] == 0 && fbHasGoodFrame)
+                            continue; // keep last good frame
+                        int off = show * pageBytes;
                         for (int i = 0; i < px.length; i++) {
                             int v = (buf[off + i * 2] & 0xff)
                                 | ((buf[off + i * 2 + 1] & 0xff) << 8);
-                            if (v != 0) nz++;
                             int r = ((v >> 11) & 0x1f) << 3;
                             int g = ((v >> 5) & 0x3f) << 2;
                             int b = (v & 0x1f) << 3;
                             px[i] = 0xff000000 | (r << 16) | (g << 8) | b;
                         }
-                        if (nz == 0) {
-                            int o2 = (1 - page) * 480 * 800 * 2;
-                            long nz2 = 0;
-                            for (int i = 0; i < 480 * 800; i++)
-                                if (buf[o2 + i * 2] != 0
-                                        || buf[o2 + i * 2 + 1] != 0)
-                                    nz2++;
-                            nz = nz2;
-                        }
-                        if (nz != fbNonZeroPx) fbFrames++;
-                        fbNonZeroPx = nz;
+                        if (nz[show] != fbNonZeroPx) fbFrames++;
+                        fbNonZeroPx = nz[show];
+                        if (nz[show] > 10000) fbHasGoodFrame = true;
                         final Bitmap bmp = Bitmap.createBitmap(px, 480, 800,
                             Bitmap.Config.ARGB_8888);
                         runOnUiThread(new Runnable() {
@@ -1250,10 +1292,30 @@ public class MainActivity extends Activity {
                         });
                     } catch (Exception ignored) {}
                 }
+                fbPreviewRunning = false;
             }
         });
         t.setDaemon(true);
         t.start();
+    }
+
+    // Flip file: 16 bytes LE {magic,page,count,pages}.
+    // Returns {page,count}; {-1,-1} when unreadable/absent.
+    private long[] readFlip(File flipFile) {
+        try {
+            FileInputStream ff = new FileInputStream(flipFile);
+            byte[] w = new byte[16];
+            int n = ff.read(w);
+            ff.close();
+            if (n == 16) {
+                long page = (w[4] & 0xffL) | ((w[5] & 0xffL) << 8)
+                    | ((w[6] & 0xffL) << 16) | ((w[7] & 0xffL) << 24);
+                long count = (w[8] & 0xffL) | ((w[9] & 0xffL) << 8)
+                    | ((w[10] & 0xffL) << 16) | ((w[11] & 0xffL) << 24);
+                return new long[]{page, count};
+            }
+        } catch (Exception ignored) {}
+        return new long[]{-1, -1};
     }
 
     private void startStage2() {
@@ -1285,6 +1347,8 @@ public class MainActivity extends Activity {
             sawBootCompleted = false;
             servicesSeen.clear();
             fbFrames = 0;
+            fbHasGoodFrame = false;
+            fbNonZeroPx = 0;
             guestStartMs = System.currentTimeMillis();
             append("\n== stage 2 start ==\n");
             setLamp(0xFFF9A825, "starting");
