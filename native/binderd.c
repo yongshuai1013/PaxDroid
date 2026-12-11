@@ -509,6 +509,7 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
 static void maybe_spawn(struct Proc *p)
 {
     if (!p->ever_looper || p->dead || !p->q.head) return;
+    if (g_ctx_node && g_ctx_node->owner == p) return;  // ctx mgr 自寫解析器不認 SPAWN（0.5.14 場它也送 SB_LOOPER，ever_looper 擋不住，收到 SPAWN 即退出 rc=0）
     if (p->q.head->type == SB_R_SPAWN) return;  // 已有未領的請求
     for (struct Conn *c = g_conns; c; c = c->next)
         if (c->proc == p && !c->is_pump && !c->closing && c->waiting)
