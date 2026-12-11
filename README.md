@@ -5,10 +5,17 @@ individual processes — there is no guest kernel. The translator is a
 modified QEMU (linux-user, `arm-linux-user` target), following the
 approach of the SENSES emulator by Istratii-tech.
 
-Status: stage 0 spike. CI builds the static `qemu-arm` translator and a
-minimal APK that runs an ARM32 static busybox + hello under translation
-on the phone, to prove the build chain and the translator on real
-hardware before any guest system work.
+Status: stage 1. Stage 0 (translator spike, ARM32 busybox + hello on
+real hardware) passed. Stage 1 adds the firmware importer (stock
+Android 2.3 factory package, sparse+ext4 system image unpacked and
+adapted on device; see `docs/image-format.md`), a host property
+service (classic property_service socket + Gingerbread prop area
+file), a from-scratch userspace binder daemon speaking the shim
+wire protocol in `qemu/src/binder_proto.h` (context-manager
+registration + transaction routing subset), and host orchestration
+that starts servicemanager then SurfaceFlinger under translation.
+Stage 1 criterion: servicemanager stays alive and SurfaceFlinger
+registers with it (addService transaction completes).
 
 ## Import-only: no guest firmware bundled
 
@@ -50,8 +57,14 @@ family, to be detailed in the stage-1 design:
   test fixtures from source (musl cross toolchain).
 - `ci/build-apk.sh` — packages the minimal shell APK (debug-signed
   for stage 0) with `libqemu.so` in `lib/arm64-v8a/`.
-- `app/` — minimal shell: one button, runs the stage-0 test, shows
-  and copies the log.
+- `app/` — shell: firmware import (SAF picker), stage-1 start/stop,
+  log view/copy; `Importer.java` (zip/sparse/ext4/cpio unpack +
+  tree adaptation), `PropertyStore.java` (property store + prop
+  area writer).
+- `native/binderd.c` — userspace binder daemon, written from
+  scratch against the shim wire protocol; static aarch64 binary
+  shipped as `libbinderd.so`.
+- `docs/image-format.md` — verified stock firmware container shape.
 - `fixtures/hello.c` — ARM32 hello test program source.
 
 ## Provenance and licensing

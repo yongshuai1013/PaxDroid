@@ -36,13 +36,20 @@ jobs:
           path: out
       - name: Build ARM32 fixtures (busybox + hello)
         run: bash ci/build-fixtures.sh
+      - name: Build binderd (aarch64 static)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -static \
+            -o out/binderd native/binderd.c
+          file out/binderd; ls -l out/binderd
       - name: List inputs
         run: ls -l out/
-      - name: Build APK (debug-signed, stage 0)
+      - name: Build APK (debug-signed, stage 1)
         run: bash ci/build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: paxdroid-apk
           path: |
-            out/PaxDroid-stage0.apk
+            out/PaxDroid-stage1.apk
             out/BUILD-MANIFEST.txt
