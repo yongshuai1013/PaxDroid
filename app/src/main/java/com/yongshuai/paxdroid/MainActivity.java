@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
                         : "no tree") + "\n"
                     + "state: " + state + "\n"
                     + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.3.8-stage2");
+                    + "stage: 0.3.9-stage2");
             }
         });
     }
@@ -354,7 +354,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.8-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.9-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -686,7 +686,9 @@ public class MainActivity extends Activity {
             "sys/class/leds/button-backlight",
             "sys/class/leds/keyboard-backlight",
             "sys/class/leds/jogball-backlight",
-            "sys/module/lowmemorykiller/parameters"};
+            "sys/module/lowmemorykiller/parameters",
+            "sys/class/power_supply/battery",
+            "sys/class/power_supply/ac", "dev"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
         append("skeleton: guest directories ready (stage 2 set)\n");
@@ -728,6 +730,17 @@ public class MainActivity extends Activity {
             {"sys/power/state", "on\n"},
             {"sys/power/wake_lock", ""},
             {"sys/power/wake_unlock", ""},
+            {"sys/power/wait_for_fb_sleep", ""},
+            {"sys/power/wait_for_fb_wake", ""},
+            {"sys/class/power_supply/battery/status", "Discharging\n"},
+            {"sys/class/power_supply/battery/capacity", "80\n"},
+            {"sys/class/power_supply/battery/present", "1\n"},
+            {"sys/class/power_supply/battery/health", "Good\n"},
+            {"sys/class/power_supply/battery/technology", "Li-ion\n"},
+            {"sys/class/power_supply/battery/voltage_now", "4000000\n"},
+            {"sys/class/power_supply/battery/temp", "250\n"},
+            {"sys/class/power_supply/ac/online", "0\n"},
+            {"dev/tty0", ""},
             {"sys/android_power/state", "wake\n"},
             {"sys/android_power/request_state", "wake\n"},
             {"sys/android_power/acquire_full_wake_lock", ""},
@@ -820,8 +833,30 @@ public class MainActivity extends Activity {
                         while (buf.length - pos >= 20) {
                             int len = (buf[pos] & 0xff)
                                 | ((buf[pos + 1] & 0xff) << 8);
-                            if (len <= 0 || len > 8192) { pos++; continue; }
+                            int pad = (buf[pos + 2] & 0xff)
+                                | ((buf[pos + 3] & 0xff) << 8);
+                            if (len < 3 || len > 8192 || pad != 0) {
+                                pos++; continue;
+                            }
                             if (buf.length - pos < 20 + len) break;
+                            // Validate record shape before trusting it:
+                            // concurrent O_APPEND writers can interleave
+                            // and a torn record must resync byte-by-byte
+                            // instead of printing garbled tag/pid (0.3.7).
+                            int pr = buf[pos + 20] & 0xff;
+                            boolean shape = pr >= 2 && pr <= 7;
+                            int nul = -1;
+                            if (shape) {
+                                for (int i = pos + 21;
+                                        i < pos + 20 + len; i++) {
+                                    if (buf[i] == 0) { nul = i; break; }
+                                    if (buf[i] < 0x20 || buf[i] == 0x7f) {
+                                        shape = false; break;
+                                    }
+                                }
+                                if (nul <= pos + 21) shape = false;
+                            }
+                            if (!shape) { pos++; continue; }
                             int pid = (buf[pos + 4] & 0xff)
                                 | ((buf[pos + 5] & 0xff) << 8)
                                 | ((buf[pos + 6] & 0xff) << 16)
@@ -832,7 +867,10 @@ public class MainActivity extends Activity {
                             String[] parts = payload.split("\0", 2);
                             String tag = parts.length > 0 ? parts[0] : "";
                             String msg = parts.length > 1
-                                ? parts[1].replace("\0", "").trim() : "";
+                                ? parts[1].replace("\0", "")
+                                    .replaceAll("[\\x00-\\x08\\x0b\\x0c"
+                                        + "\\x0e-\\x1f\\x7f]", "")
+                                    .trim() : "";
                             append("glog/" + name + " "
                                 + (p < prio.length() ? prio.charAt(p) : '?')
                                 + "/" + tag + " (" + pid + "): " + msg + "\n");
@@ -866,10 +904,27 @@ public class MainActivity extends Activity {
             append(label + ": last " + (lines.size() - from) + " of "
                 + lines.size() + " lines\n");
             for (int i = from; i < lines.size(); i++)
-                append(label + ": " + lines.get(i) + "\n");
+                append(label + ": " + translateJournal(lines.get(i)) + "\n");
         } catch (Exception e) {
             append("[" + label + " dump: " + e + "]\n");
         }
+    }
+
+    // qemu kill/exit journals carry Russian labels from the SENSES
+    // patches. Translate at presentation only; raw files untouched.
+    private static String translateJournal(String line) {
+        return line.replace("\u0441\u0438\u0433\u043d\u0430\u043b",
+                "signal")
+            .replace("\u0433\u043e\u0441\u0442\u044c", "guest")
+            .replace("\u0443\u043f\u0430\u043b", "crashed")
+            .replace("\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435",
+                "state")
+            .replace("\u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u0440\u0430",
+                "cpu")
+            .replace("\u0431\u0430\u0439\u0442\u044b", "bytes")
+            .replace("\u0441\u043b\u0435\u0434", "trace")
+            .replace("\u0432\u043e\u0437\u0432\u0440\u0430\u0442",
+                "return");
     }
 
     private void seedBootProps() {
@@ -889,6 +944,12 @@ public class MainActivity extends Activity {
             {"net.tcp.buffersize.default", "4096,87380,110208,4096,16384,110208"},
             {"net.hostname", "localhost"},
             {"ro.config.nocheckin", "1"},
+            {"ro.sf.lcd_density", "240"},
+            {"dalvik.vm.heapsize", "32m"},
+            {"dalvik.vm.heapstartsize", "5m"},
+            {"dalvik.vm.heapgrowthlimit", "32m"},
+            {"ro.com.android.dataroaming", "false"},
+            {"ro.setupwizard.mode", "DISABLED"},
         };
         for (int i = 0; i < kv.length; i++) props.set(kv[i][0], kv[i][1]);
     }
@@ -1055,6 +1116,11 @@ public class MainActivity extends Activity {
             ensureNoSetupWizard();
             ensureSysFiles();
             ensureGuestLogFiles();
+            File fwRes = new File(guestRoot(),
+                "system/framework/framework-res.apk");
+            append("framework-res.apk: "
+                + (fwRes.isFile() ? fwRes.length() + " bytes"
+                    : "MISSING") + "\n");
             ensureFramebuffer();
             seedBootProps();
             writePropArea();
@@ -1081,14 +1147,14 @@ public class MainActivity extends Activity {
             Thread.sleep(1200);
             append("servicemanager alive: " + isAlive(smProc) + "\n");
             Process sfProc = spawnGuest("surfaceflinger",
-                "/system/bin/surfaceflinger", null, 1003, 1003, null);
+                "/system/bin/surfaceflinger", null, 1000, 1000, null);
             Thread.sleep(2500);
             append("surfaceflinger alive: " + isAlive(sfProc)
                 + " addService=" + sawAddService + " reply=" + sawReply
                 + "\n");
             Process ksProc = spawnGuest("keystore",
                 "/system/bin/keystore",
-                new String[]{"/data/misc/keystore"}, 1017, 1017,
+                new String[]{"/data/misc/keystore"}, 1000, 1000,
                 "keystore");
             Thread.sleep(600);
             append("keystore alive: " + isAlive(ksProc) + "\n");
@@ -1101,7 +1167,7 @@ public class MainActivity extends Activity {
             Thread.sleep(600);
             append("netd alive: " + isAlive(ndProc) + "\n");
             Process mdProc = spawnGuest("media",
-                "/system/bin/mediaserver", null, 1013, 1013, null);
+                "/system/bin/mediaserver", null, 1000, 1000, null);
             Thread.sleep(1200);
             append("media alive: " + isAlive(mdProc) + "\n");
             // Stock order has debuggerd before zygote; without it a
