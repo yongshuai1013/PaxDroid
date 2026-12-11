@@ -26,6 +26,17 @@ javac -source 8 -target 8 -bootclasspath "${PLATFORM}android.jar" \
 "$BT/d8" --lib "${PLATFORM}android.jar" --output "$WORK/dex" \
   $(find "$WORK/classes" -name '*.class')
 cp "$WORK/dex/classes.dex" "$WORK/stage/classes.dex"
+# Guest helper dex (runs in guest via app_process, GB dalvik
+# needs dex 035: d8 --min-api 9).
+mkdir -p "$WORK/guest-classes" "$WORK/guest-dex"
+javac -source 8 -target 8 -bootclasspath "${PLATFORM}android.jar" \
+  -d "$WORK/guest-classes" \
+  $(find "$PROJ/guest-helper" -name '*.java')
+"$BT/d8" --min-api 9 --lib "${PLATFORM}android.jar" \
+  --output "$WORK/guest-dex" \
+  $(find "$WORK/guest-classes" -name '*.class')
+cp "$WORK/guest-dex/classes.dex" \
+  "$WORK/stage/assets/provisioned.dex"
 cp "$OUT/qemu-arm" "$WORK/stage/lib/arm64-v8a/libqemu.so"
 cp "$OUT/binderd" "$WORK/stage/lib/arm64-v8a/libbinderd.so"
 cp "$OUT/launcher" "$WORK/stage/lib/arm64-v8a/liblauncher.so"

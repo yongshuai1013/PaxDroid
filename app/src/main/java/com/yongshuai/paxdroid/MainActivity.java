@@ -329,6 +329,41 @@ public class MainActivity extends Activity {
                     append("taming: post-boot device_provisioned=1"
                         + " injected (PM erases pre-seed on"
                         + " first scan)\n");
+                    // 0.7.7 field: direct db write still
+                    // "Device not provisioned" -- PMS erases
+                    // data dirs whose owner reads uid 0 every
+                    // boot, and host db writes fire no
+                    // ContentObserver, so keyguard keeps
+                    // cached 0. Write through the provider
+                    // from inside the guest (helper dex via
+                    // app_process) so observers fire, the
+                    // same shape SetupWizard completion uses
+                    // in SENSES (wizard not parked there).
+                    File tmp = new File(guestRoot(),
+                        "data/local/tmp");
+                    tmp.mkdirs();
+                    File dex = new File(tmp, "provisioned.dex");
+                    java.io.InputStream in = getAssets()
+                        .open("provisioned.dex");
+                    java.io.FileOutputStream out =
+                        new java.io.FileOutputStream(dex);
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0)
+                        out.write(buf, 0, n);
+                    out.close();
+                    in.close();
+                    spawnGuest("provisioned",
+                        "/system/bin/app_process",
+                        new String[]{"/system/bin",
+                            "com.yongshuai.paxdroid.guest"
+                            + ".Provisioned"},
+                        1000, 1000, null,
+                        java.util.Collections.singletonMap(
+                            "CLASSPATH",
+                            "/data/local/tmp/provisioned.dex"));
+                    append("taming: provisioned helper spawned"
+                        + " (provider write, observer fires)\n");
                 } catch (Exception e) {
                     append("[taming post-boot provisioned"
                         + " failed: " + e + "]\n");
