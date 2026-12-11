@@ -35,12 +35,40 @@ javac -source 8 -target 8 -bootclasspath "${PLATFORM}android.jar" \
 "$BT/d8" --min-api 9 --lib "${PLATFORM}android.jar" \
   --output "$WORK/guest-dex" \
   $(find "$WORK/guest-classes" -name '*.class')
-# GB dalvik PathClassLoader only opens zip containers
-# (0.7.8 field: bare dex -> "is not zip", ClassNotFound).
-# Wrap classes.dex in a jar.
-(cd "$WORK/guest-dex" && zip -q -X provisioned.jar classes.dex)
-cp "$WORK/guest-dex/provisioned.jar" \
-  "$WORK/stage/assets/provisioned.jar"
+# 0.7.10 field: app_process helper died SecurityException
+# "Unable to find app for caller when getting content
+# provider settings" -- AMS serves providers only to
+# registered processes. Package helper as system/app apk
+# (broadcast receiver); host seeds it into guest
+# system/app and triggers via am broadcast post-boot.
+"$BT/aapt2" link -o "$WORK/provisioned-base.apk" \
+  -I "${PLATFORM}android.jar" \
+  --manifest "$PROJ/guest-helper/AndroidManifest.xml" \
+  --min-sdk-version 9 --target-sdk-version 9
+# classes.dex must sit at apk root with that exact name:
+python3 - "$WORK" <<'PYEOF'
+import sys, zipfile, shutil
+w=sys.argv[1]
+src=zipfile.ZipFile(w+'/provisioned-base.apk')
+out=zipfile.ZipFile(w+'/provisioned-unsigned.apk','w',zipfile.ZIP_DEFLATED)
+for n in src.namelist():
+    if n in ('provisioned-classes.dex','classes.dex'): continue
+    out.writestr(n, src.read(n))
+out.write(w+'/guest-dex/classes.dex','classes.dex')
+out.close()
+PYEOF
+"$BT/zipalign" -f 4 "$WORK/provisioned-unsigned.apk" \
+  "$WORK/provisioned-aligned.apk"
+: "${PAXDROID_KEYSTORE_FILE:?missing signing keystore}"
+"$BT/apksigner" sign --ks "$PAXDROID_KEYSTORE_FILE" \
+  --ks-type PKCS12 \
+  --ks-pass env:PAXDROID_KEYSTORE_PASSWORD \
+  --key-pass env:PAXDROID_KEYSTORE_PASSWORD \
+  --ks-key-alias "$PAXDROID_KEY_ALIAS" \
+  --v1-signing-enabled true --v2-signing-enabled false \
+  --v3-signing-enabled false \
+  --out "$WORK/stage/assets/provisioned.apk" \
+  "$WORK/provisioned-aligned.apk"
 cp "$OUT/qemu-arm" "$WORK/stage/lib/arm64-v8a/libqemu.so"
 cp "$OUT/binderd" "$WORK/stage/lib/arm64-v8a/libbinderd.so"
 cp "$OUT/launcher" "$WORK/stage/lib/arm64-v8a/liblauncher.so"

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.yongshuai.paxdroid.guest"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="9" android:targetSdkVersion="9"/>
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+    <application android:label="PaxProvisioned">
+        <receiver android:name=".ProvisionedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.yongshuai.paxdroid.PROVISION"/>
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

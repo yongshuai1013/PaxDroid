@@ -339,31 +339,26 @@ public class MainActivity extends Activity {
                     // app_process) so observers fire, the
                     // same shape SetupWizard completion uses
                     // in SENSES (wizard not parked there).
-                    File tmp = new File(guestRoot(),
-                        "data/local/tmp");
-                    tmp.mkdirs();
-                    File dex = new File(tmp, "provisioned.jar");
-                    java.io.InputStream in = getAssets()
-                        .open("provisioned.jar");
-                    java.io.FileOutputStream out =
-                        new java.io.FileOutputStream(dex);
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0)
-                        out.write(buf, 0, n);
-                    out.close();
-                    in.close();
-                    spawnGuest("provisioned",
+                    // 0.7.10 field: app_process helper died
+                    // SecurityException "Unable to find app
+                    // for caller when getting content
+                    // provider settings" -- AMS serves
+                    // providers only to registered
+                    // processes. Helper is now a system/app
+                    // package (seeded pre-boot); trigger its
+                    // receiver via am broadcast.
+                    spawnGuest("am-provision",
                         "/system/bin/app_process",
                         new String[]{"/system/bin",
-                            "com.yongshuai.paxdroid.guest"
-                            + ".Provisioned"},
+                            "com.android.commands.am.Am",
+                            "broadcast", "-a",
+                            "com.yongshuai.paxdroid.PROVISION"},
                         1000, 1000, null,
                         java.util.Collections.singletonMap(
                             "CLASSPATH",
-                            "/data/local/tmp/provisioned.jar"));
-                    append("taming: provisioned helper spawned"
-                        + " (provider write, observer fires)\n");
+                            "/system/framework/am.jar"));
+                    append("taming: provisioned broadcast sent"
+                        + " (system/app receiver)\n");
                 } catch (Exception e) {
                     append("[taming post-boot provisioned"
                         + " failed: " + e + "]\n");
@@ -1462,6 +1457,24 @@ public class MainActivity extends Activity {
                 + (existed ? "kept, device_provisioned ensured"
                            : "seeded device_provisioned=1")
                 + " (keyguard enabled)\n");
+            // Seed provisioned helper as system/app so PMS
+            // registers it and its receiver can write
+            // through the provider post-boot (0.7.10).
+            File appDir = new File(guestRoot(), "system/app");
+            appDir.mkdirs();
+            File hapk = new File(appDir, "PaxProvisioned.apk");
+            java.io.InputStream hin = getAssets()
+                .open("provisioned.apk");
+            java.io.FileOutputStream hout =
+                new java.io.FileOutputStream(hapk);
+            byte[] hbuf = new byte[8192];
+            int hn;
+            while ((hn = hin.read(hbuf)) > 0)
+                hout.write(hbuf, 0, hn);
+            hout.close();
+            hin.close();
+            append("taming: seeded system/app/"
+                + "PaxProvisioned.apk\n");
         } catch (Exception e) {
             append("[taming settings.db failed: " + e + "]\n");
         }
