@@ -696,6 +696,18 @@ public class MainActivity extends Activity {
             append("framebuffer backing file present: dev/graphics/fb0 "
                 + fb.length() + " bytes\n");
         }
+        // Zero both pages each start: a stale frame from the
+        // previous run was counted as this run's desktop
+        // (0.5.19 fbPx=51181 at flips=0, both pages then 0
+        // all run yet judgement PASS).
+        {
+            java.io.RandomAccessFile raf =
+                new java.io.RandomAccessFile(fb, "rw");
+            raf.seek(0);
+            raf.write(new byte[(int) want]);
+            raf.close();
+            append("framebuffer backing cleared (stale frame guard)\n");
+        }
         // Flip file must exist before guest qemu opens it
         // (fb_show_page opens O_RDWR, no O_CREAT: a missing
         // file means flips are never recorded and preview
@@ -1456,8 +1468,14 @@ public class MainActivity extends Activity {
                         // frame; otherwise the other page if it
                         // has one (flip semantics / cleared back
                         // buffer must not black the screen).
+                        // 0.6.1 field: desktop drew into the
+                        // non-flip page (nz0=24729) while the
+                        // flip page held status-bar only
+                        // (nz1=1206); showing flip page hid
+                        // the desktop and fbPx read 1200.
+                        // Display the fuller page.
                         int show = flipPage;
-                        if (nz[show] == 0 && nz[1 - show] > 0)
+                        if (nz[1 - show] > nz[show])
                             show = 1 - show;
                         String state = "flipPage=" + flipPage
                             + " flips=" + after[1]
@@ -1467,8 +1485,10 @@ public class MainActivity extends Activity {
                             lastState = state;
                             append("fb preview: " + state + "\n");
                         }
-                        if (nz[show] == 0 && fbHasGoodFrame)
+                        if (nz[show] == 0 && fbHasGoodFrame) {
+                            fbNonZeroPx = 0;
                             continue; // keep last good frame
+                        }
                         int off = show * pageBytes;
                         for (int i = 0; i < px.length; i++) {
                             int v = (buf[off + i * 2] & 0xff)
