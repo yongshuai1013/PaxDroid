@@ -314,7 +314,7 @@ struct sb_txn {
     uint32_t flags;
     uint32_t sender_pid;
     uint32_t sender_euid;
-    uint32_t pad;
+    uint32_t pad;           // PaxDroid: sync txn id, echoed on reply
     uint64_t node_ptr;      // заполняет демон для получателя
     uint64_t node_cookie;
     uint64_t data_size;
@@ -329,7 +329,7 @@ struct sb_ref {
 
 struct sb_ptr_cookie {
     uint32_t op;            // 0 increfs, 1 acquire, 2 release, 3 decrefs
-    uint32_t pad;
+    uint32_t pad;           // PaxDroid: sync txn id, echoed on reply
     uint64_t ptr;
     uint64_t cookie;
 };

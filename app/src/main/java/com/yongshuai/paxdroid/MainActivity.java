@@ -1171,10 +1171,23 @@ public class MainActivity extends Activity {
                                                 if (cmd.length() > 0) {
                                                     append("vold-stub cmd: "
                                                         + cmd + "\n");
+                                                    // MountService
+                                                    // getShareStatus
+                                                    // expects 211/212,
+                                                    // 200 logs
+                                                    // Unexpected
+                                                    // response code.
+                                                    String resp =
+                                                        cmd.toString()
+                                                        .startsWith(
+                                                        "share status")
+                                                        ? "212 0 Share "
+                                                        + "disabled\0"
+                                                        : "200 0 "
+                                                        + "Command okay\0";
                                                     cmd.setLength(0);
                                                     c.getOutputStream()
-                                                        .write(("200 0 "
-                                                        + "Command okay\0")
+                                                        .write(resp
                                                         .getBytes(
                                                         StandardCharsets
                                                             .UTF_8));

@@ -353,6 +353,8 @@ struct thr {
     int tx_at_death;
     uint64_t inbuf[8];         // адреса их буферов (пока гость не вернул)
     uint32_t incode[8];        // ★ и коды: на что именно поток сейчас отвечает
+    uint32_t in_id[64];        // PaxDroid: sync txn ids (sb_txn.pad), stack
+    int in_id_n;
     int pending_sync;          // свои ДВУСТОРОННИЕ посылки без ответа
     /*
      * ★ Трасса (guest_trace.c): открытые НАШИ отметки потока — «o» для своего
@@ -1687,6 +1689,9 @@ static int msg_to_br(struct thr *t, struct sess *s, uint8_t *msg, int *fds, int 
                 t->incode[t->in_txn] = m->code;
                 t->inbuf[t->in_txn++] = (uint64_t)(uintptr_t)buf;
             }
+            if (!(m->flags & TF_ONE_WAY) && m->pad &&
+                t->in_id_n < (int)(sizeof t->in_id / sizeof t->in_id[0]))
+                t->in_id[t->in_id_n++] = m->pad;
             if (guest_trace_on()) {
                 char ifn[48];
                 txn_iface(data, m->data_size, ifn, sizeof ifn);
@@ -1786,6 +1791,8 @@ static size_t bc_process(struct thr *t, struct sess *s, const uint8_t *w, size_t
             struct sb_txn *m = (struct sb_txn *)b;
             memset(m, 0, sizeof *m);
             m->handle = tr->target.handle;
+            if (cmd == BC_REPLY && t->in_id_n > 0)
+                m->pad = t->in_id[--t->in_id_n];
             m->code = tr->code;
             m->flags = tr->flags;
             m->data_size = dsz;

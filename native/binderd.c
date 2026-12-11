@@ -217,6 +217,7 @@ struct Frame {                      // 同步交易：reply 要回原送出連�
     struct Conn *delivered;         // 實際領走的連線（排隊中 NULL）
     struct Msg *msg;                // 排隊中的交易訊息（領走後仍指）
     uint32_t code;
+    uint32_t id;                    // 交易 ID（sb_txn.pad 帶）
     int nested;                     // 領走時該連線正等自己送出的回覆
     struct Frame *next;
 };
@@ -233,6 +234,7 @@ static struct Proc *g_procs;
 static struct Conn *g_conns;
 static struct Node *g_nodes;
 static struct Frame *g_frames;      // head = 最新
+static uint32_t g_txn_id;           // 同步交易 ID 計數（0=無）
 static struct DeathReg *g_deaths;
 static struct Node *g_ctx_node;     // handle 0
 
@@ -803,7 +805,21 @@ static void handle_txn(struct Conn *c, int is_reply,
         // 退回最新一筆 to_proc 符合者。
         struct Frame **best = NULL, **oldest = NULL;
         struct Frame **fallback = NULL, **pp;
-        for (pp = &g_frames; *pp; pp = &(*pp)->next) {
+        // 精確對回：shim 在 BC_REPLY 以 sb_txn.pad 帶回它領走
+        // 同步交易時記下的 ID（0.5.12 場 reply 猜測串線：
+        // StatusBar InputChannel fd 讀不到、phone 服務未註冊、
+        // binder 交易凍結 299、Watchdog 殺 system_server）。
+        // ID 對上就用它，猜測只作舊 shim 後備。
+        if (t.pad) {
+            for (pp = &g_frames; *pp; pp = &(*pp)->next)
+                if ((*pp)->id == t.pad && (*pp)->to_proc == sender) {
+                    best = pp; break;
+                }
+            if (!best)
+                blog_(sender->pid, "REPLY id=%u no frame, fallback",
+                      t.pad);
+        }
+        for (pp = &g_frames; !best && *pp; pp = &(*pp)->next) {
             if ((*pp)->to_proc != sender) continue;
             if ((*pp)->delivered == c) {
                 if ((*pp)->nested) { best = pp; break; }
@@ -860,6 +876,12 @@ static void handle_txn(struct Conn *c, int is_reply,
     }
     ot.data_size = t.data_size;
     ot.offsets_size = t.offsets_size;
+    uint32_t txn_id = 0;
+    if (!is_reply && !(t.flags & TF_ONE_WAY)) {
+        txn_id = ++g_txn_id;
+        if (!txn_id) txn_id = ++g_txn_id;
+        ot.pad = txn_id;
+    }
     memcpy(out, &ot, sizeof ot);
     memcpy(out + sizeof ot, data, (size_t)t.data_size);
     memcpy(out + sizeof ot + t.data_size, offs,
@@ -891,6 +913,7 @@ static void handle_txn(struct Conn *c, int is_reply,
         f->from_proc = sender;
         f->to_proc = recipient;
         f->code = t.code;
+        f->id = txn_id;
         f->msg = m;
         m->frame = f;
         f->next = g_frames;
