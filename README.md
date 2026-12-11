@@ -22,6 +22,11 @@ project and no download links are provided.
 The ARM32 busybox and hello binaries inside the stage-0 APK are test
 fixtures built from source in CI. They are not a guest system image.
 
+No custom boot icon, boot animation, or overlay decoration is added
+anywhere — shell UI and later guest display stay raw so what is on
+screen remains directly judgeable (lesson from PaxVM, where the boot
+animation masked whether the desktop had actually come up).
+
 ## Layout
 
 - `qemu/patches/`, `qemu/src/` — the translation layer: QEMU 8.2.4

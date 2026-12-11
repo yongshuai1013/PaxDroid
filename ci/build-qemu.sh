@@ -35,7 +35,7 @@ sudo rm -rf "$ALP/root/patches" "$ALP/root/src" "$ALP/root/out"
 sudo mkdir -p "$ALP/root/patches" "$ALP/root/src" "$ALP/root/out"
 sudo cp -f "$PROJ"/qemu/patches/*.patch "$ALP/root/patches/"
 sudo cp -f "$PROJ"/qemu/src/* "$ALP/root/src/"
-ls "$ALP/root/patches" | wc -l
+sudo ls "$ALP/root/patches" | wc -l
 
 cat > "$WORK/inner-build.sh" <<'INNER'
 #!/bin/sh
