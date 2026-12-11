@@ -54,7 +54,12 @@ public class ProvisionedReceiver extends BroadcastReceiver {
                 ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
             ni.setDetailedState(NetworkInfo.DetailedState.CONNECTED,
                 null, null);
-            ni.setIsAvailable(true);
+            // setIsAvailable is hidden API, absent from the
+            // compile android.jar (CI 48900460130): reflect.
+            try {
+                ni.getClass().getMethod("setIsAvailable",
+                    boolean.class).invoke(ni, Boolean.TRUE);
+            } catch (Exception ignored) {}
             Intent w = new Intent(
                 WifiManager.NETWORK_STATE_CHANGED_ACTION);
             w.putExtra(WifiManager.EXTRA_NETWORK_INFO, ni);
