@@ -46,6 +46,9 @@ public class MainActivity extends Activity {
     private volatile boolean fbPreviewRunning;
     private volatile boolean fbHasGoodFrame;
     private volatile boolean screenOff;
+    private volatile boolean provisionedInjected;
+    private volatile long lastPowerMs;
+    private volatile long fbFlipsSeen;
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
 
@@ -203,17 +206,120 @@ public class MainActivity extends Activity {
     // state: toggle screenOff, blank preview immediately,
     // still send POWER so guest keyguard wakes on next.
     private void togglePower() {
+        // 0.7.4 field: Power off/on pressed back-to-back
+        // (<1s apart in log); guest goToSleep had not
+        // finished when wake arrived, SF blanked one page
+        // (nz1=0) and flips never resumed (stuck at 386)
+        // while guest itself kept running (Contacts
+        // Displayed) -- frozen preview, guest looked stuck.
+        // Enforce a minimum panel-state dwell: delay the
+        // POWER key so sleep/wake complete in order.
+        long now = System.currentTimeMillis();
+        long wait = 1200 - (now - lastPowerMs);
+        lastPowerMs = now + Math.max(0, wait);
         screenOff = !screenOff;
+        final boolean off = screenOff;
         append("input: power -> screen "
-            + (screenOff ? "off" : "on") + "\n");
-        if (screenOff) {
+            + (off ? "off" : "on") + "\n");
+        if (off) {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
                     fbView.setImageBitmap(null);
                 }
             });
         }
-        sendKey(116);
+        if (wait > 0) {
+            append("input: power key delayed " + wait
+                + "ms (sleep/wake dwell)\n");
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try { Thread.sleep(wait); }
+                    catch (Exception ignored) {}
+                    sendKey(116);
+                    if (!off) wakeWatchdog();
+                }
+            }).start();
+        } else {
+            sendKey(116);
+            if (!off) wakeWatchdog();
+        }
+    }
+
+    // After wake, flips must resume within a few seconds.
+    // If SF stayed blanked (0.7.4 flips frozen), force a
+    // redraw via the proven am HOME path and log it; the
+    // keyguard window, when present, stays on top.
+    private void wakeWatchdog() {
+        final long flipsAtWake = fbFlipsSeen;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try { Thread.sleep(3500); }
+                catch (Exception ignored) {}
+                if (screenOff) return;
+                if (fbFlipsSeen == flipsAtWake) {
+                    append("input: wake flips stalled at "
+                        + flipsAtWake
+                        + ", forcing redraw via HOME intent\n");
+                    goHome();
+                } else {
+                    append("input: wake flips resumed ("
+                        + flipsAtWake + " -> " + fbFlipsSeen
+                        + ")\n");
+                }
+            }
+        }).start();
+    }
+
+    // 0.7.4 field: pre-seeded settings.db never survived
+    // first boot -- PackageManager first scan reported
+    // "System package com.android.providers.settings has
+    // changed from uid: 0 to 1000; old data erased" and
+    // deleted the seeded db; provider recreated it
+    // without device_provisioned ("Device not
+    // provisioned" in log), so keyguard stayed
+    // suppressed despite the seed. Inject after
+    // bootCompleted instead: provider's file observer
+    // reloads caches on external modification (seen in
+    // log), and KeyguardViewMediator re-reads the
+    // setting on each show attempt.
+    private void injectProvisionedPostBoot() {
+        if (provisionedInjected) return;
+        provisionedInjected = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try { Thread.sleep(2000); }
+                catch (Exception ignored) {}
+                try {
+                    File dbf = new File(guestRoot(),
+                        "data/data/com.android.providers.settings"
+                        + "/databases/settings.db");
+                    if (!dbf.isFile()) {
+                        append("[taming post-boot provisioned:"
+                            + " settings.db missing]\n");
+                        return;
+                    }
+                    android.database.sqlite.SQLiteDatabase db =
+                        android.database.sqlite.SQLiteDatabase
+                            .openDatabase(dbf.getAbsolutePath(),
+                                null,
+                                android.database.sqlite
+                                    .SQLiteDatabase.OPEN_READWRITE);
+                    db.execSQL("INSERT OR REPLACE INTO"
+                        + " secure(name,value) VALUES"
+                        + "('device_provisioned','1')");
+                    db.execSQL("INSERT OR REPLACE INTO"
+                        + " secure(name,value) VALUES"
+                        + "('lock_screen_disabled','0')");
+                    db.close();
+                    append("taming: post-boot device_provisioned=1"
+                        + " injected (PM erases pre-seed on"
+                        + " first scan)\n");
+                } catch (Exception e) {
+                    append("[taming post-boot provisioned"
+                        + " failed: " + e + "]\n");
+                }
+            }
+        }).start();
     }
 
     // 0.7.1 field: HOME 172 sent repeatedly, guest-touch.kl
@@ -658,6 +764,7 @@ public class MainActivity extends Activity {
                 || s.contains("sys.boot_completed=1")
                 || s.contains("PowerManagerService: bootCompleted"))
             sawBootCompleted = true;
+            injectProvisionedPostBoot();
         synchronized (log) { log.append(s); }
         scheduleLogRender();
     }
@@ -2394,6 +2501,7 @@ public class MainActivity extends Activity {
                         if (got < buf.length) continue;
                         long[] after = readFlip(flipFile);
                         if (before[1] != after[1]) continue;
+                        fbFlipsSeen = after[1];
                         int flipPage = (int) (after[0] & 1);
                         long[] nz = new long[2];
                         for (int pg = 0; pg < 2; pg++) {
@@ -2489,6 +2597,8 @@ public class MainActivity extends Activity {
 
     private void startStage2() {
         screenOff = false;
+        provisionedInjected = false;
+        lastPowerMs = 0;
         try {
             File sm = new File(guestRoot(), "system/bin/servicemanager");
             if (!sm.exists()) {
