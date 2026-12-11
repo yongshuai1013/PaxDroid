@@ -835,13 +835,28 @@ public class MainActivity extends Activity {
             "sys/class/net", "sys/class/net/lo"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
-        // Stock init.rc: symlink /system/etc /etc and
-        // /system/vendor /vendor. Without /etc, dbus-daemon
-        // cannot open /etc/dbus.conf (its compiled config
-        // path) and BluetoothService segfaults on the missing
-        // /dev/socket/dbus (0.4.8 field, services=24).
-        String[][] links = {{"etc", "system/etc"},
-            {"vendor", "system/vendor"}};
+        // Stock init.rc symlinks /system/etc -> /etc; without
+        // it dbus-daemon cannot open /etc/dbus.conf.
+        // Do NOT symlink /vendor (0.4.9 regression, verified
+        // in soju image): HAL variant order is ro.hardware
+        // (crespo) -> board (herring) -> platform (s5pc110)
+        // -> default, and vendor/lib/hw/gralloc.s5pc110.so
+        // is the real PowerVR HAL. With /vendor present SF
+        // loads it, cannot open the PVR device ("couldn't
+        // open framebuffer HAL (No such device)") and
+        // segfaults in libsurfaceflinger. Without /vendor
+        // the search falls through to system/lib/hw/
+        // gralloc.default.so (guestfb), the 0.4.8 shape.
+        // Remove the link 0.4.9 planted on imported trees.
+        File vendorLink = new File(guestRoot(), "vendor");
+        if (java.nio.file.Files.isSymbolicLink(
+                vendorLink.toPath())) {
+            vendorLink.delete();
+            append("skeleton: removed vendor symlink"
+                + " (HAL must fall through to gralloc.default)"
+                + "\n");
+        }
+        String[][] links = {{"etc", "system/etc"}};
         for (int i = 0; i < links.length; i++) {
             File link = new File(guestRoot(), links[i][0]);
             try {
@@ -1400,6 +1415,23 @@ public class MainActivity extends Activity {
             append("surfaceflinger alive: " + isAlive(sfProc)
                 + " addService=" + sawAddService + " reply=" + sawReply
                 + "\n");
+            // Regression gate: SF is the display root; if it
+            // died or never registered, later services only
+            // burn minutes to the same FAIL (0.4.9 ran the
+            // whole chain at services=4). Stop here, judge
+            // now, keep the journals as evidence.
+            if (!isAlive(sfProc) || !sawAddService) {
+                append("stage 2 judgement: surfaceflinger"
+                    + " gate FAILED (alive=" + isAlive(sfProc)
+                    + " addService=" + sawAddService
+                    + ") -> FAIL, orchestration stopped\n");
+                Thread.sleep(800);
+                dumpJournal("kill-log", "guest-kill.log");
+                dumpJournal("exit-log", "guest-exit.log");
+                setLamp(0xFFD32F2F, "stage 2 failed (SF gate)");
+                saveLog();
+                return;
+            }
             Process ksProc = spawnGuest("keystore",
                 "/system/bin/keystore",
                 new String[]{"/data/misc/keystore"}, 1000, 1000,
@@ -1429,16 +1461,18 @@ public class MainActivity extends Activity {
             // BluetoothService in system_server connects to a
             // missing /dev/socket/dbus, libdbus asserts on the
             // NULL connection and system_server segfaults
-            // (0.4.8 field at services=24). dbus-daemon binds
-            // /dev/socket/dbus itself per /etc/dbus.conf, so
-            // no launcher socket fd; clear any stale file.
+            // (0.4.8 field at services=24). Stock init
+            // pre-creates the socket: dbus-daemon expects
+            // the listening fd in ANDROID_SOCKET_dbus and
+            // exits rc=1 "Could not obtain fd for android
+            // socket dbus" without it (0.4.9 field). Same
+            // launcher shape as keystore/installd.
             File dbusSock = new File(guestRoot(),
                 "dev/socket/dbus");
-            if (dbusSock.exists()) dbusSock.delete();
             Process dbProc = spawnGuest("dbus",
                 "/system/bin/dbus-daemon",
                 new String[]{"--system", "--nofork"},
-                1002, 1002, null);
+                1002, 1002, "dbus");
             Thread.sleep(800);
             append("dbus alive: " + isAlive(dbProc)
                 + " socket=" + dbusSock.exists() + "\n");
