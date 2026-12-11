@@ -385,8 +385,12 @@ public class MainActivity extends Activity {
             int sp = rest.indexOf(' ');
             servicesSeen.add(sp > 0 ? rest.substring(0, sp) : rest);
         }
+        // sys.boot_completed is written by init (absent here);
+        // PowerManagerService.bootCompleted is the guest's own
+        // system-ready signal (seen in 0.5.4 field log).
         if (s.contains("dev.bootcomplete=1")
-                || s.contains("sys.boot_completed=1"))
+                || s.contains("sys.boot_completed=1")
+                || s.contains("PowerManagerService: bootCompleted"))
             sawBootCompleted = true;
         synchronized (log) { log.append(s); }
         scheduleLogRender();

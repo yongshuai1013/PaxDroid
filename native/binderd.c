@@ -114,8 +114,10 @@ static void blog_(uint32_t pid, const char *fmt, ...)
 struct Proc;
 struct Conn;
 struct Node;
+struct Frame;
 
 struct Msg {
+    struct Frame *frame;    // 同步交易回指（領走時記 delivered）
     struct Msg *next;
     uint16_t type;
     uint8_t *body;
@@ -174,6 +176,7 @@ struct Frame {                      // 同步交易：reply 要回原送出連�
     struct Proc *from_proc;
     struct Proc *to_proc;
     struct Conn *delivered;         // 實際領走的連線（排隊中 NULL）
+    struct Msg *msg;                // 排隊中的交易訊息（領走後仍指）
     uint32_t code;
     struct Frame *next;
 };
@@ -229,6 +232,7 @@ static struct Msg *msg_new(uint16_t type, const void *body, uint32_t blen,
 static void msg_free(struct Msg *m)
 {
     if (!m) return;
+    if (m->frame) m->frame->msg = NULL;
     for (int i = 0; i < m->nfds; i++)
         if (m->fds[i] >= 0) close(m->fds[i]);
     free(m->fds);
@@ -363,6 +367,10 @@ static int conn_deliver_one(struct Conn *c)
     struct Msg *m = q_pop(&c->dq);
     if (!m && c->proc) m = q_pop(&c->proc->q);
     if (!m) return 0;
+    // 排隊交易領走時記下連線：reply 靠它對回原交易。漏記時
+    // reply 只能猜最新 frame，多筆同步交易並行就送錯等待者
+    // （0.5.4 場 Parcel 介面錯配 IActivityManager/ISurfaceComposer）。
+    if (m->frame) m->frame->delivered = c;
     q_push(&c->out, m);
     conn_flush(c);
     return 1;
@@ -607,6 +615,12 @@ static int translate(struct Conn *sender_conn, struct Proc *sender,
     return nout;
 }
 
+static void frame_free(struct Frame *f)
+{
+    if (f->msg) f->msg->frame = NULL;
+    free(f);
+}
+
 // ------------------------------------------------------- 交易處理
 
 static void reply_fail(struct Conn *c, int dead, const char *why)
@@ -702,7 +716,7 @@ static void handle_txn(struct Conn *c, int is_reply,
             recipient->dead) {
             blog_(sender->pid, "REPLY to dead sender pid=%u, dropped",
                   recipient->pid);
-            free(frame);
+            frame_free(frame);
             enqueue_directed(c, msg_new(SB_R_ACK, NULL, 0, NULL, 0));
             return;
         }
@@ -714,7 +728,7 @@ static void handle_txn(struct Conn *c, int is_reply,
             // 原送出者收 FAILED，回覆者照收 ACK（shim 在等它）。
             if (frame->from && !frame->from->closing)
                 reply_fail(frame->from, 0, "reply bad objects");
-            free(frame);
+            frame_free(frame);
             enqueue_directed(c, msg_new(SB_R_ACK, NULL, 0, NULL, 0));
         } else {
             reply_fail(c, 0, "bad objects");
@@ -755,13 +769,15 @@ static void handle_txn(struct Conn *c, int is_reply,
         enqueue_directed(frame->from, m);
         blog_(sender->pid, "REPLY delivered to pid=%u",
               recipient->pid);
-        free(frame);
+        frame_free(frame);
     } else if (!(t.flags & TF_ONE_WAY)) {
         struct Frame *f = xcalloc(1, sizeof *f);
         f->from = c;
         f->from_proc = sender;
         f->to_proc = recipient;
         f->code = t.code;
+        f->msg = m;
+        m->frame = f;
         f->next = g_frames;
         g_frames = f;
         f->delivered = enqueue_proc(recipient, m);
@@ -799,10 +815,10 @@ static void proc_died(struct Proc *p)
                                  msg_new(SB_R_DEAD_REPLY, NULL, 0,
                                          NULL, 0));
             }
-            free(f);
+            frame_free(f);
         } else if (f->from_proc == p) {
             *pp = f->next;
-            free(f);
+            frame_free(f);
         } else {
             pp = &f->next;
         }
