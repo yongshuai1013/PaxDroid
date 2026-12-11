@@ -575,6 +575,16 @@ public class MainActivity extends Activity {
             new File(getFilesDir(), "guest-exit.log").getAbsolutePath());
         env.put("GUEST_UID", Integer.toString(uid));
         env.put("GUEST_GID", Integer.toString(gid));
+        // qemu patch 0017: each guest process publishes its guest
+        // uid/gid in $GUEST_CREDS/<host pid>; getsockopt(SO_PEERCRED)
+        // answers with that instead of the host app uid. Without it
+        // zygote sees the app uid (10xxx) for system_server's socket
+        // and applyUidSecurityPolicy rejects every app launch with
+        // "App UIDs may not specify uid's or gid's" (0.5.3 field:
+        // services=47, System now ready, all forks refused).
+        File creds = new File(getFilesDir(), "creds");
+        creds.mkdirs();
+        env.put("GUEST_CREDS", creds.getAbsolutePath());
         env.put("TMPDIR", "/data/local/tmp");
         env.put("BOOTCLASSPATH",
             "/system/framework/core.jar:/system/framework/bouncycastle.jar:"
