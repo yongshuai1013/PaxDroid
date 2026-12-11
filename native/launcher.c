@@ -31,17 +31,22 @@ int main(int argc, char **argv) {
             // it only mmaps the fd named by ANDROID_PROPERTY_WORKSPACE
             // ("fd,size", verified in soju libc.so: no __properties__
             // path string, workspace env present). Hand the prop
-            // area file over on fixed fd 9.
+            // area file over on a high fd (>=32).
             int pfd = open(path, O_RDWR);
             if (pfd < 0) { perror("launcher proparea"); return 2; }
-            if (pfd != 9) {
-                if (dup2(pfd, 9) < 0) { perror("launcher dup2"); return 2; }
-                close(pfd);
-            }
-            int fl = fcntl(9, F_GETFD);
-            if (fl >= 0) fcntl(9, F_SETFD, fl & ~FD_CLOEXEC);
-            setenv("ANDROID_PROPERTY_WORKSPACE", "9,131072", 1);
-            fprintf(stderr, "launcher: proparea fd=9 path=%s\n", path);
+            // Park the area on a high fd (>=32): low fds are
+            // where qemu/guest opens land, and a guest open
+            // reusing the workspace number would alias the area.
+            int wfd = fcntl(pfd, F_DUPFD, 32);
+            if (wfd < 0) { perror("launcher dupfd"); return 2; }
+            close(pfd);
+            int fl = fcntl(wfd, F_GETFD);
+            if (fl >= 0) fcntl(wfd, F_SETFD, fl & ~FD_CLOEXEC);
+            char ws[32];
+            snprintf(ws, sizeof(ws), "%d,131072", wfd);
+            setenv("ANDROID_PROPERTY_WORKSPACE", ws, 1);
+            fprintf(stderr, "launcher: proparea fd=%d path=%s\n",
+                    wfd, path);
             continue;
         }
         int fd = socket(AF_UNIX, SOCK_STREAM, 0);

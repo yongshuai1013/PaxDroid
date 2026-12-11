@@ -51,8 +51,8 @@ public class MainActivity extends Activity {
             ? (System.currentTimeMillis() - guestStartMs) / 1000 : 0;
         double fps = up > 0 ? (double) fbFrames / up : 0;
         return String.format(java.util.Locale.US,
-            "%.1f fps \u00b7 system: %s, %d min %d s"
-            + " \u00b7 input: none \u00b7 touches: none",
+            "%.1f fps \u00b7 sys: %s %d:%02d"
+            + " \u00b7 in: none \u00b7 touch: none",
             fps, state, up / 60, up % 60);
     }
     private volatile boolean sawBootCompleted;
@@ -115,7 +115,8 @@ public class MainActivity extends Activity {
     private void styleBarIcon(Button b, float den) {
         b.setBackgroundColor(0x00000000);
         b.setTextColor(0xFFCCCCCC);
-        b.setTextSize(40);
+        b.setTextSize(48);
+        b.setPadding(0, 0, 0, 0);
         b.setMinWidth((int) (128 * den));
         b.setMinHeight((int) (56 * den));
     }
@@ -288,7 +289,9 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setBackgroundColor(0xFF000000);
         bottomStatus = new TextView(this);
-        bottomStatus.setTextSize(10);
+        bottomStatus.setTextSize(9);
+        bottomStatus.setSingleLine(true);
+        bottomStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bottomStatus.setTypeface(android.graphics.Typeface.MONOSPACE);
         bottomStatus.setTextColor(0xFF8E8E93);
         bottomStatus.setGravity(android.view.Gravity.CENTER);
@@ -421,7 +424,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.7-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.8-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -1252,7 +1255,7 @@ public class MainActivity extends Activity {
             seedBootProps();
             writePropArea();
             append("prop area: " + props.snapshot().size()
-                + " properties, workspace fd=9"
+                + " properties, workspace fd>=32"
                 + " sdk=" + props.get("ro.build.version.sdk", "?")
                 + " lcd_density="
                 + props.get("ro.sf.lcd_density", "?")
@@ -1270,7 +1273,23 @@ public class MainActivity extends Activity {
                 Process gp = spawnGuest("getprop-probe",
                     "/system/bin/getprop",
                     new String[]{probeProps[i]}, 0, 0, null);
-                gp.waitFor();
+                // Never let the probe wedge orchestration
+                // (0.4.7: odd prop serial futex-waited forever,
+                // lamp yellow, nothing after spawned line).
+                long deadline = System.currentTimeMillis() + 5000;
+                boolean done = false;
+                while (System.currentTimeMillis() < deadline) {
+                    try { gp.exitValue(); done = true; break; }
+                    catch (IllegalThreadStateException e) {
+                        Thread.sleep(100);
+                    }
+                }
+                if (!done) {
+                    append("getprop-probe: TIMEOUT 5s on "
+                        + probeProps[i]
+                        + ", killing probe, continuing\n");
+                    gp.destroy();
+                }
                 Thread.sleep(300);
             }
             if (!propRunning) startPropertyService();

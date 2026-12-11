@@ -101,7 +101,7 @@ public final class PropertyStore {
                     + " bytes, area is " + AREA_SIZE);
         byte[] area = new byte[AREA_SIZE];
         put32(area, 0, entries.size());        // count
-        put32(area, 4, serialCounter);         // serial
+        put32(area, 4, serialCounter << 1);    // serial (even: bit0=updating)
         put32(area, 8, 0x504f5250);            // magic "PROP"
         put32(area, 12, 0x45434f76);           // 2.3 version
         for (int i = 0; i < entries.size(); i++) {
@@ -112,8 +112,13 @@ public final class PropertyStore {
             put32(area, HEADER_SIZE + i * 4,
                     (name.length << 24) | off);
             System.arraycopy(name, 0, area, off, name.length);
+            // Serial bit0 is the writer-updating flag: guest
+            // __system_property_read futex-waits while it is set
+            // (soju libc.so disassembly, 0.4.7 getprop probe hung
+            // forever on an odd serial). Keep serials even.
             int serial = (val.length << 24)
-                    | (serials.get(e.getKey()).intValue() & 0xffffff);
+                    | ((serials.get(e.getKey()).intValue() << 1)
+                        & 0xffffff);
             put32(area, off + NAME_MAX, serial);
             System.arraycopy(val, 0, area, off + NAME_MAX + 4, val.length);
         }
