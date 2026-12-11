@@ -868,13 +868,20 @@ public class MainActivity extends Activity {
     // froze at 2138 with outstanding frames from YouTube
     // code=2, PartnerSetup code=47, gapps code=48 and media
     // code=29, all delivered=1 to system_server, never
+    // (second field same death: outstanding=6 from gapps,
+    // Launcher, PartnerSetup x2, media, Gmail; txns froze
+    // 3539, stand FAIL t=90s, fbPx=49506)
     // replied; Watchdog killed system at stand t=90s).
     // Guest has no network/account; park the storm apps like
     // GenieWidget, reversible.
     private void ensureNoBootStormApps() {
         String[] apps = {"YouTube", "googlevoice", "Talk2",
             "Maps", "GooglePartnerSetup",
-            "GoogleQuickSearchBox", "Vending"};
+            "GoogleQuickSearchBox", "Vending", "Gmail",
+            "GoogleServicesFramework", "OneTimeInitializer",
+            "GoogleCalendarSyncAdapter",
+            "GoogleContactsSyncAdapter",
+            "GoogleBackupTransport"};
         for (int i = 0; i < apps.length; i++) {
             String[] exts = {".apk", ".odex"};
             for (int j = 0; j < exts.length; j++) {
