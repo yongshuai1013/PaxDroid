@@ -63,21 +63,22 @@ public class MainActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg =
             new android.graphics.drawable.GradientDrawable();
         bg.setColor(0xFF2C2C2E);
-        bg.setCornerRadius(12 * den);
+        bg.setCornerRadius(10 * den);
         b.setBackground(bg);
         b.setTextColor(color);
-        b.setTextSize(15);
+        b.setTextSize(13);
+        b.setPadding(0, 0, 0, 0);
         b.setAllCaps(false);
-        b.setMinHeight((int) (52 * den));
+        b.setMinHeight((int) (40 * den));
     }
 
     private LinearLayout gridRow(float den, Button a, Button b,
-            Button c) {
+            Button c, Button d) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = (int) (10 * den);
+        int gap = (int) (8 * den);
         row.setPadding(0, gap, 0, 0);
-        Button[] bs = {a, b, c};
+        Button[] bs = {a, b, c, d};
         for (int i = 0; i < bs.length; i++) {
             if (bs[i] == null) {
                 row.addView(new View(this),
@@ -95,9 +96,9 @@ public class MainActivity extends Activity {
     private void styleBarIcon(Button b, float den) {
         b.setBackgroundColor(0x00000000);
         b.setTextColor(0xFFFFFFFF);
-        b.setTextSize(26);
-        b.setMinWidth((int) (64 * den));
-        b.setMinHeight((int) (56 * den));
+        b.setTextSize(34);
+        b.setMinWidth((int) (72 * den));
+        b.setMinHeight((int) (64 * den));
     }
 
     private void setStatus(final String state) {
@@ -105,10 +106,32 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 long freeMb = Runtime.getRuntime().freeMemory()
                     / (1024 * 1024);
-                statusView.setText("stage2 / " + state
-                    + " / 0.3.7-stage2 / free " + freeMb + "MB");
+                boolean tree = new File(guestRoot(),
+                    "system/bin/servicemanager").exists();
+                statusView.setText("stage: display surface\n"
+                    + "stage: " + (tree ? "tree ready"
+                        : "no tree") + "\n"
+                    + "state: " + state + "\n"
+                    + "state: free memory, MB = " + freeMb + "\n"
+                    + "stage: 0.3.8-stage2");
             }
         });
+    }
+
+    private void applyImmersive() {
+        getWindow().getDecorView().setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyImmersive();
     }
 
     @Override
@@ -130,7 +153,8 @@ public class MainActivity extends Activity {
         root.addView(fbView, new android.widget.FrameLayout
             .LayoutParams(-1, -1));
         statusView = new TextView(this);
-        statusView.setTextSize(11);
+        statusView.setTextSize(12);
+        statusView.setTypeface(android.graphics.Typeface.MONOSPACE);
         statusView.setTextColor(0xFFCCCCCC);
         statusView.setBackgroundColor(0x66000000);
         int pad = (int) (6 * den);
@@ -152,7 +176,7 @@ public class MainActivity extends Activity {
         logScroll = scroll;
         android.widget.FrameLayout.LayoutParams llp =
             new android.widget.FrameLayout.LayoutParams(-1, -1);
-        llp.bottomMargin = (int) (56 * den);
+        llp.bottomMargin = (int) (64 * den);
         root.addView(scroll, llp);
         // Expandable panel (bottom sheet shape): dark rounded
         // sheet, drag handle, firmware row with purple action,
@@ -212,14 +236,14 @@ public class MainActivity extends Activity {
         Button full = new Button(this);
         full.setText("Fullscreen");
         stylePanelButton(full, 0xFF64D2FF, den);
-        panel.addView(gridRow(den, start, stop, logs));
-        panel.addView(gridRow(den, copy, full, null));
+        panel.addView(gridRow(den, start, stop, logs, copy));
+        panel.addView(gridRow(den, full, null, null, null));
         panelView = panel;
         panel.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams plp =
             new android.widget.FrameLayout.LayoutParams(-1, -2);
         plp.gravity = android.view.Gravity.BOTTOM;
-        plp.bottomMargin = (int) (56 * den);
+        plp.bottomMargin = (int) (64 * den);
         root.addView(panel, plp);
         // Bottom control bar: back icon | PaxDroid + lamp at
         // its right | home icon. Icons are text glyphs drawn
@@ -241,7 +265,7 @@ public class MainActivity extends Activity {
         center.setGravity(android.view.Gravity.CENTER);
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(19);
+        title.setTextSize(26);
         title.setTextColor(0xFFFFFFFF);
         lampView = new View(this);
         int dot = (int) (12 * den);
@@ -260,10 +284,11 @@ public class MainActivity extends Activity {
         bottomBar = bar;
         android.widget.FrameLayout.LayoutParams blp =
             new android.widget.FrameLayout.LayoutParams(-1,
-                (int) (56 * den));
+                (int) (64 * den));
         blp.gravity = android.view.Gravity.BOTTOM;
         root.addView(bar, blp);
         setContentView(root);
+        applyImmersive();
         setStatus("not running");
         // Tap the center PaxDroid name/icon (lamp at its
         // right) to pop the menu panel up, SENSES shape.
@@ -329,7 +354,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.7-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.8-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
