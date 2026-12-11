@@ -1920,7 +1920,7 @@ public class MainActivity extends Activity {
                 String lastState = "";
                 while (propRunning) {
                     try {
-                        Thread.sleep(300);
+                        Thread.sleep(120);
                         if (!fb.exists() || fb.length() < buf.length)
                             continue;
                         // Flip state before and after reading the
@@ -1959,8 +1959,18 @@ public class MainActivity extends Activity {
                         // (nz1=1206); showing flip page hid
                         // the desktop and fbPx read 1200.
                         // Display the fuller page.
+                        // 0.7.0 field: swipe looked fragmented.
+                        // Fuller-page picking flip-flopped
+                        // between the two buffers mid-animation
+                        // (each holds a different swipe offset),
+                        // tearing the frame. Stick to the flip
+                        // (completed) page whenever it has a
+                        // real frame; fuller-page fallback only
+                        // when flip page is status-bar-only
+                        // (the 0.6.1 shape).
                         int show = flipPage;
-                        if (nz[1 - show] > nz[show])
+                        if (nz[show] <= 10000
+                                && nz[1 - show] > nz[show])
                             show = 1 - show;
                         String state = "flipPage=" + flipPage
                             + " flips=" + after[1]
@@ -2120,7 +2130,7 @@ public class MainActivity extends Activity {
                         + ", killing probe, continuing\n");
                     gp.destroy();
                 }
-                Thread.sleep(300);
+                Thread.sleep(120);
             }
             if (!propRunning) startPropertyService();
             startGuestLogTail("main");
