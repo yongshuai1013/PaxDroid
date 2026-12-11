@@ -93,7 +93,7 @@ public class MainActivity extends Activity {
             root.addView(titleRow);
         }
         TextView ver = new TextView(this);
-        ver.setText("0.3.1-stage2");
+        ver.setText("0.3.2-stage2");
         ver.setTextSize(12);
         root.addView(ver);
         Button imp = new Button(this);
@@ -104,19 +104,29 @@ public class MainActivity extends Activity {
         stop.setText("Stop guest");
         Button copy = new Button(this);
         copy.setText("Copy log");
+        // Layout: buttons always visible at top, guest frame
+        // preview capped to a fixed-height window, log takes
+        // the remaining space and scrolls. A black/failed
+        // guest must never push the log off screen.
         fbView = new ImageView(this);
-        fbView.setAdjustViewBounds(true);
-        fbView.setMinimumHeight(400);
-        root.addView(fbView);
+        fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        fbView.setBackgroundColor(0xFF000000);
+        int fbH = (int) (200 * getResources()
+            .getDisplayMetrics().density);
+        fbView.setLayoutParams(new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, fbH));
         logView = new TextView(this);
         logView.setTextIsSelectable(true);
         logView.setTextSize(12);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(logView);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(imp);
         root.addView(start);
         root.addView(stop);
         root.addView(copy);
+        root.addView(fbView);
         root.addView(scroll);
         setContentView(root);
         imp.setOnClickListener(new View.OnClickListener() {
@@ -147,7 +157,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.1-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.2-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
