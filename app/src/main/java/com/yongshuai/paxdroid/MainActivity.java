@@ -421,7 +421,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.6-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.7-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -1258,6 +1258,21 @@ public class MainActivity extends Activity {
                 + props.get("ro.sf.lcd_density", "?")
                 + " FOREGROUND_APP_ADJ="
                 + props.get("ro.FOREGROUND_APP_ADJ", "?") + "\n");
+            // Guest-side probe: read two properties back through
+            // guest bionic itself (getprop) before any service
+            // starts, so the log proves fd/env/area end to end --
+            // or shows exactly which leg is broken. Empty output
+            // lines mean __system_properties_init rejected the
+            // area (0.4.6 field shape).
+            String[] probeProps = {"ro.sf.lcd_density",
+                "ro.FOREGROUND_APP_ADJ"};
+            for (int i = 0; i < probeProps.length; i++) {
+                Process gp = spawnGuest("getprop-probe",
+                    "/system/bin/getprop",
+                    new String[]{probeProps[i]}, 0, 0, null);
+                gp.waitFor();
+                Thread.sleep(300);
+            }
             if (!propRunning) startPropertyService();
             startGuestLogTail("main");
             startGuestLogTail("system");
