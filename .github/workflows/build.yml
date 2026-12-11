@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  qemu:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show runner arch
+        run: uname -a
+      - name: Build qemu-arm (Alpine chroot, musl static)
+        run: bash ci/build-qemu.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qemu-arm
+          path: |
+            out/qemu-arm
+            out/BUILD-MANIFEST.txt
+
+  apk:
+    needs: qemu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@v4
+        with:
+          name: qemu-arm
+          path: out
+      - name: Build ARM32 fixtures (busybox + hello)
+        run: bash ci/build-fixtures.sh
+      - name: List inputs
+        run: ls -l out/
+      - name: Build APK (debug-signed, stage 0)
+        run: bash ci/build-apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paxdroid-apk
+          path: |
+            out/PaxDroid-stage0.apk
+            out/BUILD-MANIFEST.txt
