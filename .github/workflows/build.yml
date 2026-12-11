@@ -45,7 +45,17 @@ jobs:
           file out/binderd; ls -l out/binderd
       - name: List inputs
         run: ls -l out/
-      - name: Build APK (debug-signed, stage 1)
+      - name: Decode signing keystore
+        env:
+          PAXDROID_KEYSTORE_B64: ${{ secrets.PAXDROID_KEYSTORE_B64 }}
+        run: |
+          printf '%s' "$PAXDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/paxdroid.p12"
+          chmod 600 "$RUNNER_TEMP/paxdroid.p12"
+      - name: Build APK (fixed project key, stage 1)
+        env:
+          PAXDROID_KEYSTORE_FILE: ${{ runner.temp }}/paxdroid.p12
+          PAXDROID_KEYSTORE_PASSWORD: ${{ secrets.PAXDROID_KEYSTORE_PASSWORD }}
+          PAXDROID_KEY_ALIAS: ${{ secrets.PAXDROID_KEY_ALIAS }}
         run: bash ci/build-apk.sh
       - uses: actions/upload-artifact@v4
         with:

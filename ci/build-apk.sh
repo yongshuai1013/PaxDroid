@@ -1,7 +1,7 @@
 #!/bin/bash
 # Package the stage-1 APK without Gradle:
 # javac -> d8 -> aapt2 link -> add dex/lib/assets -> zipalign ->
-# apksigner with a throwaway debug key (stage 0 only).
+# apksigner with the fixed project key (CI secrets; see README).
 # Expects out/qemu-arm, out/binderd, out/busybox-arm, out/hello-arm.
 set -euo pipefail
 PROJ="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,13 +40,19 @@ zip -q -r "$WORK/base.apk" classes.dex assets lib
 cd "$WORK"
 "$BT/zipalign" -f -p 4 base.apk aligned.apk
 
-if [ ! -f debug.keystore ]; then
-  keytool -genkeypair -keystore debug.keystore -storepass android \
-    -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
-    -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null
-fi
-"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
-  --key-pass pass:android --out "$OUT/PaxDroid-stage1.apk" aligned.apk
+# Fixed long-term signing key, supplied by CI secrets. No debug
+# fallback: a build without the key must fail, not silently change
+# signer (that would break overlay installs).
+: "${PAXDROID_KEYSTORE_FILE:?missing signing keystore}"
+: "${PAXDROID_KEYSTORE_PASSWORD:?missing keystore password}"
+: "${PAXDROID_KEY_ALIAS:?missing key alias}"
+"$BT/apksigner" sign --ks "$PAXDROID_KEYSTORE_FILE" --ks-type PKCS12 \
+  --ks-pass env:PAXDROID_KEYSTORE_PASSWORD \
+  --key-pass env:PAXDROID_KEYSTORE_PASSWORD \
+  --ks-key-alias "$PAXDROID_KEY_ALIAS" \
+  --v1-signing-enabled true --v2-signing-enabled true \
+  --v3-signing-enabled true \
+  --out "$OUT/PaxDroid-stage1.apk" aligned.apk
 "$BT/apksigner" verify --verbose "$OUT/PaxDroid-stage1.apk" | head -5
 ls -l "$OUT/PaxDroid-stage1.apk"
 sha256sum "$OUT/PaxDroid-stage1.apk"

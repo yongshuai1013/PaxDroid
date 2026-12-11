@@ -87,3 +87,16 @@ family, to be detailed in the stage-1 design:
 Android is a trademark of Google LLC. This project is independent and
 not affiliated with, endorsed by, or sponsored by Google, QEMU, or
 Istratii-tech.
+
+## Signing
+
+APKs are signed with the fixed PaxDroid project key (CN=yongshuai,
+RSA 4096, valid to ~2076), supplied to CI via GitHub Actions
+secrets; the build fails rather than falling back to a debug key.
+Certificate SHA-256 fingerprint:
+
+`F6:12:D5:71:B4:57:AB:E6:41:ED:CD:61:A2:2C:17:22:BE:60:25:C7:3F:2E:6D:2B:AE:72:D5:93:AB:66:F4:DD`
+
+Every release from 0.2.1-stage1 on uses this key, so new builds
+install over old ones. Builds up to 0.2.0-stage1 used a throwaway
+debug key: uninstall that once before installing 0.2.1-stage1.
