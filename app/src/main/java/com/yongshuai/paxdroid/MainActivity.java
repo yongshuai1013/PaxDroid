@@ -862,6 +862,36 @@ public class MainActivity extends Activity {
         }
     }
 
+    // BOOT_COMPLETED storm: the Google network apps all wake
+    // at boot-complete and pile sync frames onto system_server
+    // (0.5.17 field: judgement PASS fbPx=51999, then txns
+    // froze at 2138 with outstanding frames from YouTube
+    // code=2, PartnerSetup code=47, gapps code=48 and media
+    // code=29, all delivered=1 to system_server, never
+    // replied; Watchdog killed system at stand t=90s).
+    // Guest has no network/account; park the storm apps like
+    // GenieWidget, reversible.
+    private void ensureNoBootStormApps() {
+        String[] apps = {"YouTube", "googlevoice", "Talk2",
+            "Maps", "GooglePartnerSetup",
+            "GoogleQuickSearchBox", "Vending"};
+        for (int i = 0; i < apps.length; i++) {
+            String[] exts = {".apk", ".odex"};
+            for (int j = 0; j < exts.length; j++) {
+                String name = apps[i] + exts[j];
+                File f = new File(guestRoot(), "system/app/" + name);
+                File parked = new File(guestRoot(),
+                    "system/app/" + name + ".parked");
+                if (f.isFile() && f.renameTo(parked))
+                    append("taming: parked system/app/" + name
+                        + " (boot-complete storm)\n");
+                else if (parked.isFile())
+                    append("taming: system/app/" + name
+                        + " already parked\n");
+            }
+        }
+    }
+
     private void ensureNoBluetoothFeature() {
         File f = new File(guestRoot(),
             "system/etc/permissions/handheld_core_hardware.xml");
@@ -1134,10 +1164,14 @@ public class MainActivity extends Activity {
             String line;
             while ((line = r.readLine()) != null) lines.add(line);
             r.close();
-            int from = Math.max(0, lines.size() - 200);
-            append("anr-traces: last " + (lines.size() - from)
+            // First pid section is system_server (SIGQUIT order);
+            // the tail is the phone process (0.5.17 field: last
+            // 200 of 1109 lines were all phone threads, the
+            // deadlock stacks were cut off). Dump the head.
+            int to = Math.min(lines.size(), 350);
+            append("anr-traces: first " + to
                 + " of " + lines.size() + " lines\n");
-            for (int i = from; i < lines.size(); i++)
+            for (int i = 0; i < to; i++)
                 append("anr-traces: " + lines.get(i) + "\n");
         } catch (Exception e) {
             append("[anr-traces dump: " + e + "]\n");
@@ -1492,6 +1526,7 @@ public class MainActivity extends Activity {
             ensureNoSetupWizard();
             ensureNoLiveWallpaper();
             ensureNoGenieWidget();
+            ensureNoBootStormApps();
             ensureNoBluetoothFeature();
             // Stale ANR traces from a previous boot would be
             // misread as this boot's evidence; clear them.
