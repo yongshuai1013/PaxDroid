@@ -217,6 +217,7 @@ struct Frame {                      // 同步交易：reply 要回原送出連�
     struct Conn *delivered;         // 實際領走的連線（排隊中 NULL）
     struct Msg *msg;                // 排隊中的交易訊息（領走後仍指）
     uint32_t code;
+    int nested;                     // 領走時該連線正等自己送出的回覆
     struct Frame *next;
 };
 
@@ -409,7 +410,19 @@ static int conn_deliver_one(struct Conn *c)
     // 排隊交易領走時記下連線：reply 靠它對回原交易。漏記時
     // reply 只能猜最新 frame，多筆同步交易並行就送錯等待者
     // （0.5.4 場 Parcel 介面錯配 IActivityManager/ISurfaceComposer）。
-    if (m->frame) m->frame->delivered = c;
+    if (m->frame) {
+        m->frame->delivered = c;
+        // 該連線若正等自己送出的同步回覆，這筆是巢狀來電，
+        // 客體會先回它（LIFO）；否則同連線多筆排隊是依序
+        // 處理、依序回覆（FIFO）。0.5.9 第三場：reply 猜最新
+        // frame 把 IPhoneSubInfo 回覆串給 ISurfaceComposerClient
+        // 等待者，ThrottleService SecurityException 殺 SS。
+        for (struct Frame *f = g_frames; f; f = f->next)
+            if (f->from == c && f != m->frame) {
+                m->frame->nested = 1;
+                break;
+            }
+    }
     if (m->async_node) {
         c->async_node = m->async_node;
         c->async_gen = m->async_gen;
@@ -784,13 +797,22 @@ static void handle_txn(struct Conn *c, int is_reply,
               "objects=%llu", t.code, t.flags,
               (unsigned long long)t.data_size,
               (unsigned long long)noff);
-        // 找同步 frame：優先領走連線相同者，其次最新一筆。
-        struct Frame **best = NULL, **pp;
+        // 找同步 frame：同連線候選中，巢狀來電先回（最新
+        // nested），其餘依序處理依序回（最舊候選，串列
+        // head=最新故取最後一個符合者）。無同連線候選才
+        // 退回最新一筆 to_proc 符合者。
+        struct Frame **best = NULL, **oldest = NULL;
+        struct Frame **fallback = NULL, **pp;
         for (pp = &g_frames; *pp; pp = &(*pp)->next) {
             if ((*pp)->to_proc != sender) continue;
-            if ((*pp)->delivered == c) { best = pp; break; }
-            if (!best) best = pp;
+            if ((*pp)->delivered == c) {
+                if ((*pp)->nested) { best = pp; break; }
+                oldest = pp;
+            } else if (!fallback) {
+                fallback = pp;
+            }
         }
+        if (!best) best = oldest ? oldest : fallback;
         if (!best) {
             blog_(sender->pid, "REPLY without sync frame, dropped");
             enqueue_directed(c, msg_new(SB_R_ACK, NULL, 0, NULL, 0));
