@@ -38,6 +38,23 @@ public class MainActivity extends Activity {
     private View lampView;
     private ImageView fbView;
     private volatile long fbNonZeroPx;
+    private volatile long fbFrames;
+    private volatile long guestStartMs;
+    private volatile String guestState = "not running";
+
+    // SENSES-shaped bottom small line, English labels, real
+    // values only: avg guest frame rate since start, system
+    // state + uptime, input/touch honestly "none" until the
+    // input bridge exists.
+    private String bottomLine(String state) {
+        long up = guestStartMs > 0
+            ? (System.currentTimeMillis() - guestStartMs) / 1000 : 0;
+        double fps = up > 0 ? (double) fbFrames / up : 0;
+        return String.format(java.util.Locale.US,
+            "%.1f fps \u00b7 system: %s, %d min %d s"
+            + " \u00b7 input: none \u00b7 touches: none",
+            fps, state, up / 60, up % 60);
+    }
     private volatile boolean sawBootCompleted;
     private final java.util.Set<String> servicesSeen =
         java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
@@ -98,12 +115,13 @@ public class MainActivity extends Activity {
     private void styleBarIcon(Button b, float den) {
         b.setBackgroundColor(0x00000000);
         b.setTextColor(0xFFCCCCCC);
-        b.setTextSize(32);
+        b.setTextSize(40);
         b.setMinWidth((int) (128 * den));
         b.setMinHeight((int) (56 * den));
     }
 
     private void setStatus(final String state) {
+        guestState = state;
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 android.app.ActivityManager am =
@@ -118,12 +136,9 @@ public class MainActivity extends Activity {
                 statusView.setText("stage: display surface\n"
                     + "stage: " + (tree ? "tree ready"
                         : "no tree") + "\n"
-                    + "state: " + state + "\n"
-                    + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.4.5-stage2");
+                    + "state: free memory, MB = " + freeMb);
                 if (bottomStatus != null)
-                    bottomStatus.setText("state: " + state
-                        + " \u00b7 free memory, MB = " + freeMb);
+                    bottomStatus.setText(bottomLine(state));
             }
         });
     }
@@ -406,7 +421,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.5-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.6-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -1168,7 +1183,15 @@ public class MainActivity extends Activity {
                             int b = (v & 0x1f) << 3;
                             px[i] = 0xff000000 | (r << 16) | (g << 8) | b;
                         }
+                        if (nz != fbNonZeroPx) fbFrames++;
                         fbNonZeroPx = nz;
+                        final String bl = bottomLine(guestState);
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (bottomStatus != null)
+                                    bottomStatus.setText(bl);
+                            }
+                        });
                         final Bitmap bmp = Bitmap.createBitmap(px, 480, 800,
                             Bitmap.Config.ARGB_8888);
                         runOnUiThread(new Runnable() {
@@ -1212,6 +1235,8 @@ public class MainActivity extends Activity {
             sawReply = false;
             sawBootCompleted = false;
             servicesSeen.clear();
+            fbFrames = 0;
+            guestStartMs = System.currentTimeMillis();
             append("\n== stage 2 start ==\n");
             setLamp(0xFFF9A825, "starting");
             ensureSkeleton();
