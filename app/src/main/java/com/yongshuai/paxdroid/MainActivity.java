@@ -310,6 +310,20 @@ public class MainActivity extends Activity {
                     db.execSQL("INSERT OR REPLACE INTO"
                         + " secure(name,value) VALUES"
                         + "('lock_screen_disabled','0')");
+                    // Menu panel black-empty (0.7.4 field,
+                    // before any Power press; separate from
+                    // keyguard): panel background draws,
+                    // contents never appear -- window open
+                    // animation stalls mid-way in this SF
+                    // shape. Disable window/transition
+                    // animation scales so menus/dialogs
+                    // appear in final state immediately.
+                    db.execSQL("INSERT OR REPLACE INTO"
+                        + " system(name,value) VALUES"
+                        + "('window_animation_scale','0')");
+                    db.execSQL("INSERT OR REPLACE INTO"
+                        + " system(name,value) VALUES"
+                        + "('transition_animation_scale','0')");
                     db.close();
                     append("taming: post-boot device_provisioned=1"
                         + " injected (PM erases pre-seed on"
@@ -495,6 +509,12 @@ public class MainActivity extends Activity {
                         || a == android.view.MotionEvent.ACTION_MOVE
                         || a == android.view.MotionEvent.ACTION_UP
                         || a == android.view.MotionEvent.ACTION_CANCEL)
+                    if (a == android.view.MotionEvent.ACTION_DOWN
+                            || a == android.view.MotionEvent.ACTION_UP)
+                        append("input: touch "
+                            + (a == android.view.MotionEvent
+                                .ACTION_DOWN ? "down" : "up")
+                            + " " + gx + "," + gy + "\n");
                     sendTouch(a, gx, gy);
                 return true;
             }
