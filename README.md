@@ -133,3 +133,15 @@ glog/... lines. Writable /sys power/led nodes from stock init.rc
 are seeded as plain files. GUEST_KILL_LOG / GUEST_EXIT_LOG
 journals are dumped after the stage 2 judgement so a SIGKILL
 death (zygote rc=137 in the 0.3.4 field) leaves evidence.
+
+## SetupWizard parked (0.3.6)
+
+Stock soju SetupWizard.apk also declares MAIN+HOME; on fresh
+userdata HOME resolves to the wizard instead of Launcher2 and
+the guest stops at lockscreen with no desktop (same image in
+SENSES: lockscreen shows, no desktop). Import taming and every
+stage 2 start park system/app/SetupWizard.{apk,odex} by rename
+to .parked (nothing deleted, reversible), so HOME goes straight
+to Launcher2. Already-imported trees are tamed at start, no
+re-import needed. Stage 2 green criteria unchanged:
+boot_completed + fb non-zero pixels > 10000 + zygote alive.

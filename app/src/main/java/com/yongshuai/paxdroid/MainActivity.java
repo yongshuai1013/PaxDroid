@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
                 long freeMb = Runtime.getRuntime().freeMemory()
                     / (1024 * 1024);
                 statusView.setText("stage2 / " + state
-                    + " / 0.3.5-stage2 / free " + freeMb + "MB");
+                    + " / 0.3.6-stage2 / free " + freeMb + "MB");
             }
         });
     }
@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.5-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.6-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -585,6 +585,31 @@ public class MainActivity extends Activity {
         append("skeleton: guest directories ready (stage 2 set)\n");
     }
 
+    // Park SetupWizard out of the package scan path before every
+    // start, so already-imported trees get the taming without a
+    // re-import. SetupWizard declares MAIN+HOME; unprovisioned,
+    // HOME resolves to it instead of Launcher2 and the guest
+    // stops at lockscreen/black (0.3.5 field + SENSES same image).
+    // Rename only, reversible; shape logged every start.
+    private void ensureNoSetupWizard() {
+        String[] wizard = {"SetupWizard.apk", "SetupWizard.odex"};
+        for (int i = 0; i < wizard.length; i++) {
+            File f = new File(guestRoot(), "system/app/" + wizard[i]);
+            File parked = new File(guestRoot(),
+                "system/app/" + wizard[i] + ".parked");
+            if (f.isFile() && f.renameTo(parked))
+                append("taming: parked system/app/" + wizard[i]
+                    + " -> " + wizard[i] + ".parked"
+                    + " (HOME goes to Launcher2)\n");
+            else if (parked.isFile())
+                append("taming: system/app/" + wizard[i]
+                    + " already parked (HOME goes to Launcher2)\n");
+            else
+                append("taming: no system/app/" + wizard[i]
+                    + ", left alone\n");
+        }
+    }
+
     // Writable /sys nodes stock init.rc chowns/chmods and guest
     // services open at startup. Missing /sys/power/wake_lock made
     // mediaserver log "fatal error opening" in the 0.3.4 field;
@@ -920,6 +945,7 @@ public class MainActivity extends Activity {
             append("\n== stage 2 start ==\n");
             setLamp(0xFFF9A825, "starting");
             ensureSkeleton();
+            ensureNoSetupWizard();
             ensureSysFiles();
             ensureGuestLogFiles();
             ensureFramebuffer();

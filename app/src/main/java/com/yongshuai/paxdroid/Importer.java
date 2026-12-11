@@ -405,6 +405,29 @@ public final class Importer {
         } else {
             lg.log("taming: no system/lib/egl/egl.cfg, left alone");
         }
+
+        // SetupWizard also declares MAIN+HOME; on a fresh userdata
+        // (device_provisioned unset) HOME resolves to the wizard,
+        // which needs account/network and never reaches a desktop
+        // (field: lockscreen shows, no desktop). Park it out of the
+        // package scan path so HOME goes straight to Launcher2.
+        // Rename only, nothing deleted; reversible by hand.
+        String[] wizard = {"SetupWizard.apk", "SetupWizard.odex"};
+        for (int i = 0; i < wizard.length; i++) {
+            File f = new File(guestRoot, "system/app/" + wizard[i]);
+            File parked = new File(guestRoot,
+                    "system/app/" + wizard[i] + ".parked");
+            if (f.isFile() && f.renameTo(parked))
+                lg.log("taming: parked system/app/" + wizard[i]
+                        + " -> " + wizard[i] + ".parked"
+                        + " (HOME goes to Launcher2)");
+            else if (parked.isFile())
+                lg.log("taming: system/app/" + wizard[i]
+                        + " already parked");
+            else
+                lg.log("taming: no system/app/" + wizard[i]
+                        + ", left alone");
+        }
     }
 
     private static Map<String, String> parseBuildProp(File f, Log lg) throws IOException {
