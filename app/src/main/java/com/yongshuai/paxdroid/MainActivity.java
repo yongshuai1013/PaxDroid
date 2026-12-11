@@ -64,21 +64,21 @@ public class MainActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg =
             new android.graphics.drawable.GradientDrawable();
         bg.setColor(0xFF2C2C2E);
-        bg.setCornerRadius(10 * den);
+        bg.setCornerRadius(8 * den);
         b.setBackground(bg);
         b.setTextColor(color);
         b.setTextSize(12);
         b.setPadding(0, 0, 0, 0);
         b.setAllCaps(false);
-        b.setMinHeight((int) (40 * den));
-        b.setMinimumHeight((int) (40 * den));
+        b.setMinHeight((int) (36 * den));
+        b.setMinimumHeight((int) (36 * den));
     }
 
     private LinearLayout gridRow(float den, Button a, Button b,
             Button c, Button d) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = (int) (6 * den);
+        int gap = (int) (4 * den);
         row.setPadding(0, gap, 0, 0);
         Button[] bs = {a, b, c, d};
         for (int i = 0; i < bs.length; i++) {
@@ -98,9 +98,9 @@ public class MainActivity extends Activity {
     private void styleBarIcon(Button b, float den) {
         b.setBackgroundColor(0x00000000);
         b.setTextColor(0xFFCCCCCC);
-        b.setTextSize(36);
-        b.setMinWidth((int) (96 * den));
-        b.setMinHeight((int) (60 * den));
+        b.setTextSize(32);
+        b.setMinWidth((int) (128 * den));
+        b.setMinHeight((int) (56 * den));
     }
 
     private void setStatus(final String state) {
@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
                         : "no tree") + "\n"
                     + "state: " + state + "\n"
                     + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.4.2-stage2");
+                    + "stage: 0.4.3-stage2");
                 if (bottomStatus != null)
                     bottomStatus.setText("state: " + state
                         + " \u00b7 free memory, MB = " + freeMb);
@@ -163,7 +163,7 @@ public class MainActivity extends Activity {
         root.addView(fbView, new android.widget.FrameLayout
             .LayoutParams(-1, -1));
         statusView = new TextView(this);
-        statusView.setTextSize(11);
+        statusView.setTextSize(10);
         statusView.setTypeface(android.graphics.Typeface.MONOSPACE);
         statusView.setTextColor(0xFFCCCCCC);
         statusView.setBackgroundColor(0x66000000);
@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         scroll.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams llp =
             new android.widget.FrameLayout.LayoutParams(-1, -1);
-        llp.bottomMargin = (int) (88 * den);
+        llp.bottomMargin = (int) (74 * den);
         root.addView(scroll, llp);
         // Expandable panel (bottom sheet shape): dark rounded
         // sheet, drag handle, firmware row with purple action,
@@ -202,8 +202,8 @@ public class MainActivity extends Activity {
         float r = 18 * den;
         sheet.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         panel.setBackground(sheet);
-        panel.setPadding((int) (12 * den), (int) (8 * den),
-            (int) (12 * den), (int) (12 * den));
+        panel.setPadding((int) (10 * den), (int) (8 * den),
+            (int) (10 * den), (int) (10 * den));
         View handle = new View(this);
         android.graphics.drawable.GradientDrawable hd =
             new android.graphics.drawable.GradientDrawable();
@@ -255,7 +255,7 @@ public class MainActivity extends Activity {
         android.widget.FrameLayout.LayoutParams plp =
             new android.widget.FrameLayout.LayoutParams(-1, -2);
         plp.gravity = android.view.Gravity.BOTTOM;
-        plp.bottomMargin = (int) (88 * den);
+        plp.bottomMargin = (int) (74 * den);
         root.addView(panel, plp);
         // Bottom control bar: back icon | PaxDroid + lamp at
         // its right | home icon. Icons are text glyphs drawn
@@ -269,12 +269,12 @@ public class MainActivity extends Activity {
         bottomStatus.setTextColor(0xFF8E8E93);
         bottomStatus.setGravity(android.view.Gravity.CENTER);
         bar.addView(bottomStatus, new LinearLayout.LayoutParams(
-            -1, (int) (20 * den)));
+            -1, (int) (18 * den)));
         LinearLayout barRow = new LinearLayout(this);
         barRow.setOrientation(LinearLayout.HORIZONTAL);
         barRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         bar.addView(barRow, new LinearLayout.LayoutParams(
-            -1, (int) (64 * den)));
+            -1, (int) (56 * den)));
         Button logBtn = new Button(this);
         logBtn.setText("\u2039");
         logBtn.setContentDescription("Back: close panel and log");
@@ -288,7 +288,7 @@ public class MainActivity extends Activity {
         center.setGravity(android.view.Gravity.CENTER);
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(32);
+        title.setTextSize(28);
         title.setTextColor(0xFFD8D8D8);
         lampView = new View(this);
         int dot = (int) (12 * den);
@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
         bottomBar = bar;
         android.widget.FrameLayout.LayoutParams blp =
             new android.widget.FrameLayout.LayoutParams(-1,
-                (int) (88 * den));
+                (int) (74 * den));
         blp.gravity = android.view.Gravity.BOTTOM;
         root.addView(bar, blp);
         setContentView(root);
@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.2-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.3-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
