@@ -72,6 +72,128 @@ public class MainActivity extends Activity {
 
     private File guestRoot() { return new File(getFilesDir(), "guest"); }
     private File binderSock() { return new File(getFilesDir(), "binder.sock"); }
+    private File inputSock() { return new File(getFilesDir(), "input.sock"); }
+    // Stage 3 input bridge: qemu guest_input.c fakes
+    // /dev/input/event0 (MT protocol A, keys on same device);
+    // its pump connects to $GUEST_INPUT and forwards whole
+    // 16-byte guest input_event records we write. Host serves
+    // that unix socket, broadcasts touch/key events to every
+    // session (EventHub is the real consumer).
+    private LocalServerSocket inputServer;
+    private android.net.LocalSocket inputBound;
+    private final List<java.io.OutputStream> inputClients =
+        java.util.Collections.synchronizedList(
+            new ArrayList<java.io.OutputStream>());
+    private volatile int inputSessions;
+
+    private synchronized void ensureInputServer() {
+        if (inputServer != null) return;
+        try {
+            File f = inputSock();
+            if (f.exists()) f.delete();
+            android.net.LocalSocket bound =
+                new android.net.LocalSocket(
+                    android.net.LocalSocket.SOCKET_STREAM);
+            bound.bind(new android.net.LocalSocketAddress(
+                f.getAbsolutePath(),
+                android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+            inputBound = bound;
+            inputServer = new LocalServerSocket(
+                bound.getFileDescriptor());
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    while (true) {
+                        try {
+                            final LocalSocket c = inputServer.accept();
+                            final java.io.OutputStream out =
+                                c.getOutputStream();
+                            inputClients.add(out);
+                            inputSessions++;
+                            append("input: session connected (#"
+                                + inputSessions + ")\n");
+                            // Drain IN1 hello line so the pump
+                            // never blocks on a full buffer.
+                            Thread d = new Thread(new Runnable() {
+                                @Override public void run() {
+                                    try {
+                                        InputStream in =
+                                            c.getInputStream();
+                                        byte[] buf = new byte[256];
+                                        while (in.read(buf) > 0) {}
+                                    } catch (Exception ignored) {}
+                                    inputClients.remove(out);
+                                }
+                            });
+                            d.setDaemon(true);
+                            d.start();
+                        } catch (Exception e) {
+                            append("input: accept failed " + e + "\n");
+                            return;
+                        }
+                    }
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+            append("input: bridge socket listening\n");
+        } catch (Exception e) {
+            append("input: server failed " + e + "\n");
+        }
+    }
+
+    private void sendEv(int type, int code, int value) {
+        long now = System.currentTimeMillis();
+        byte[] ev = new byte[16];
+        java.nio.ByteBuffer bb =
+            java.nio.ByteBuffer.wrap(ev).order(
+                java.nio.ByteOrder.LITTLE_ENDIAN);
+        bb.putInt((int) (now / 1000));
+        bb.putInt((int) ((now % 1000) * 1000));
+        bb.putShort((short) type);
+        bb.putShort((short) code);
+        bb.putInt(value);
+        synchronized (inputClients) {
+            java.util.Iterator<java.io.OutputStream> it =
+                inputClients.iterator();
+            while (it.hasNext()) {
+                try { it.next().write(ev); }
+                catch (Exception e) { it.remove(); }
+            }
+        }
+    }
+
+    private void sendTouch(int action, int x, int y) {
+        // MT protocol A packet; lift = empty packet.
+        if (action == android.view.MotionEvent.ACTION_UP
+                || action == android.view.MotionEvent.ACTION_CANCEL) {
+            sendEv(0, 2, 0); // SYN_MT_REPORT, no axes
+            sendEv(0, 0, 0); // SYN_REPORT
+            return;
+        }
+        if (action == android.view.MotionEvent.ACTION_DOWN)
+            sendEv(3, 0x39, 0); // ABS_MT_TRACKING_ID
+        sendEv(3, 0x35, x); // ABS_MT_POSITION_X
+        sendEv(3, 0x36, y); // ABS_MT_POSITION_Y
+        sendEv(3, 0x30, 10); // ABS_MT_TOUCH_MAJOR
+        sendEv(3, 0x3a, 128); // ABS_MT_PRESSURE
+        sendEv(0, 2, 0);
+        sendEv(0, 0, 0);
+    }
+
+    private void sendKey(final int code) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                sendEv(1, code, 1);
+                sendEv(0, 0, 0);
+                try { Thread.sleep(80); }
+                catch (Exception ignored) {}
+                sendEv(1, code, 0);
+                sendEv(0, 0, 0);
+                append("input: key " + code + " sent to "
+                    + inputClients.size() + " session(s)\n");
+            }
+        }).start();
+    }
 
     private TextView statusView;
     private View logScroll;
@@ -179,6 +301,44 @@ public class MainActivity extends Activity {
         row2.addView(imp, new LinearLayout.LayoutParams(0, -2, 1f));
         row2.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(row2);
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        String[] keyNames = {"Back", "Home", "Menu", "Power"};
+        final int[] keyCodes = {158, 172, 139, 116};
+        for (int i = 0; i < keyNames.length; i++) {
+            Button kb = new Button(this);
+            kb.setText(keyNames[i]);
+            final int code = keyCodes[i];
+            kb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    sendKey(code);
+                }
+            });
+            row3.addView(kb, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        root.addView(row3);
+        fbView.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v,
+                    android.view.MotionEvent e) {
+                int vw = v.getWidth(), vh = v.getHeight();
+                if (vw == 0 || vh == 0) return true;
+                // FIT_CENTER: guest 480x800 letterboxed.
+                float scale = Math.min(vw / 480f, vh / 800f);
+                float ox = (vw - 480f * scale) / 2f;
+                float oy = (vh - 800f * scale) / 2f;
+                int gx = (int) ((e.getX() - ox) / scale);
+                int gy = (int) ((e.getY() - oy) / scale);
+                gx = Math.max(0, Math.min(479, gx));
+                gy = Math.max(0, Math.min(799, gy));
+                int a = e.getActionMasked();
+                if (a == android.view.MotionEvent.ACTION_DOWN
+                        || a == android.view.MotionEvent.ACTION_MOVE
+                        || a == android.view.MotionEvent.ACTION_UP
+                        || a == android.view.MotionEvent.ACTION_CANCEL)
+                    sendTouch(a, gx, gy);
+                return true;
+            }
+        });
         setContentView(root);
         setStatus("not running");
         start.setOnClickListener(new View.OnClickListener() {
@@ -627,6 +787,7 @@ public class MainActivity extends Activity {
         env.put("LD_LIBRARY_PATH", "/system/lib");
         env.put("PATH", "/sbin:/system/bin:/system/xbin");
         env.put("GUEST_BINDER", binderSock().getAbsolutePath());
+        env.put("GUEST_INPUT", inputSock().getAbsolutePath());
         env.put("GUEST_BINDER_LOG",
             new File(getFilesDir(), "binder-shim.log").getAbsolutePath());
         // qemu patches 0090/0070: who-killed-whom and guest exit
@@ -795,6 +956,13 @@ public class MainActivity extends Activity {
         File inputDir = new File(guestRoot(), "dev/input");
         inputDir.setReadable(true, false);
         inputDir.setExecutable(true, false);
+        // EventHub scan_dir needs the node to exist; qemu
+        // guest_input intercepts the open itself.
+        try {
+            File ev0 = new File(inputDir, "event0");
+            if (!ev0.exists()) ev0.createNewFile();
+        } catch (Exception ignored) {}
+        ensureInputServer();
         append("skeleton: guest directories ready (stage 2 set)\n");
     }
 
