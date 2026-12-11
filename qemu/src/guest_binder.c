@@ -295,7 +295,14 @@ struct sess {
 // сообщение приходилось отдавать вперёд подтверждения — и libbinder рвал
 // процесс на «*** BAD COMMAND 29190». Заодно ушли 64 КБ на каждый гостевой
 // поток: теперь память берётся только под то, что реально отложено.
-struct qmsg { struct qmsg *next; size_t n; uint8_t buf[]; };
+/* PaxDroid: отложенное сообщение несёт и свои описатели. Раньше
+ * dq_push клал только байты: транзакция/ответ с FD (CursorWindow
+ * IMemory, InputChannel), не влезшая в буфер чтения гостя или
+ * ждавшая за подтверждением, доставлялась позже БЕЗ описателя —
+ * объект получал -1, гость падал «cannot dup fd / No memory in
+ * memObj» (поле 0.5.13). Описатели принадлежат qmsg до успешной
+ * доставки; после неё ими владеет гость. */
+struct qmsg { struct qmsg *next; size_t n; int nfds; int fds[SB_MAXFDS]; uint8_t buf[]; };
 struct thr;
 static void dq_drop(struct thr *t);
 
@@ -731,7 +738,10 @@ static void thr_free(void *p) {
                 if (!ss->dq_tail) ss->dq_tail = &ss->dq;
                 *ss->dq_tail = q; ss->dq_tail = &q->next;
                 moved++;
-            } else { free(q); dropped++; }
+            } else {
+                for (int i = 0; i < q->nfds; i++) close(q->fds[i]);
+                free(q); dropped++;
+            }
         }
         t->dq_tail = &t->dq;
         if (ss) pthread_mutex_unlock(&ss->lock);
@@ -989,7 +999,9 @@ static void binder_atfork_child(void) {
         s->pump_live = 0;
         // ⚠️ Ничейное отложенное — РОДИТЕЛЯ: он его и получит. Ребёнку чужую
         // работу отдавать нельзя, иначе она выполнится дважды.
-        while (s->dq) { struct qmsg *q = s->dq; s->dq = q->next; free(q); }
+        while (s->dq) { struct qmsg *q = s->dq; s->dq = q->next;
+                        for (int i = 0; i < q->nfds; i++) close(q->fds[i]);
+                        free(q); }
         s->dq_tail = &s->dq;
         pthread_mutex_init(&s->lock, NULL);      // мьютекс мог остаться взятым
         // ⚠️ Сокеты потоков в учёте побудки — РОДИТЕЛЯ (Р-4): будить их
@@ -2314,10 +2326,14 @@ static void wake_sync(struct sess *s, int more) {
 static int msg_to_br(struct thr *t, struct sess *s, uint8_t *msg, int *fds, int nfds,
                     struct outbuf *o);
 
-static void dq_push(struct thr *t, const uint8_t *msg, size_t n) {
+static void dq_push(struct thr *t, const uint8_t *msg, size_t n,
+                    const int *fds, int nfds) {
     struct qmsg *q = (struct qmsg *)malloc(sizeof *q + n);
-    if (!q) { glog("binder: нет памяти под отложенное сообщение (%zu байт)", n); return; }
-    q->next = NULL; q->n = n;
+    if (!q) { glog("binder: нет памяти под отложенное сообщение (%zu байт)", n);
+              for (int i = 0; i < nfds; i++) close(fds[i]);
+              return; }
+    q->next = NULL; q->n = n; q->nfds = nfds;
+    for (int i = 0; i < nfds; i++) q->fds[i] = fds[i];
     memcpy(q->buf, msg, n);
     if (!t->dq_tail) t->dq_tail = &t->dq;
     *t->dq_tail = q;
@@ -2350,9 +2366,9 @@ static void dq_flush(struct thr *t, struct sess *s, struct outbuf *o) {
         pthread_mutex_unlock(&s->lock);
         while (rest) {
             struct qmsg *q = rest;
-            int nfds0 = 0, r;                  /* описателей у отложенного нет: с ними откладывать нельзя */
+            int r;
             t->orphan_msg = 1;                 /* ★ Р-128в: сирота — «разобрал» для неё не заводим (см. thr.orphan_msg) */
-            r = msg_to_br(t, s, q->buf, NULL, nfds0, o);
+            r = msg_to_br(t, s, q->buf, q->fds, q->nfds, o);
             t->orphan_msg = 0;
             if (r < 0) break;                  // не влезло — в другой раз
             rest = q->next;
@@ -2370,7 +2386,7 @@ static void dq_flush(struct thr *t, struct sess *s, struct outbuf *o) {
     }
     while (t->dq) {
         struct qmsg *q = t->dq;
-        if (msg_to_br(t, s, q->buf, NULL, 0, o) < 0) return;   // не влезло — ждёт дальше (описателей у отложенного нет)
+        if (msg_to_br(t, s, q->buf, q->fds, q->nfds, o) < 0) return;   // не влезло — ждёт дальше, описатели при нём
         t->dq = q->next;
         if (!t->dq) t->dq_tail = &t->dq;
         free(q);
@@ -2384,7 +2400,9 @@ static void dq_drop(struct thr *t) {
      * получит. Потери здесь нет. Настоящая потеря была при уходе потока — она
      * закрыта перекладкой в очередь процесса, см. thr_free.
      */
-    while (t->dq) { struct qmsg *q = t->dq; t->dq = q->next; free(q); }
+    while (t->dq) { struct qmsg *q = t->dq; t->dq = q->next;
+                    for (int i = 0; i < q->nfds; i++) close(q->fds[i]);
+                    free(q); }
     t->dq_tail = &t->dq;
 }
 
@@ -2629,14 +2647,15 @@ static int binder_write_read(struct thr *t, struct sess *s, struct binder_write_
         // Измерено на телефоне 2026-08-26, сразу после «System now ready».
         uint16_t ty = ((struct sb_hdr *)msg)->type;
         if ((ty == SB_R_TRANSACTION || ty == SB_R_REPLY) && t->completes > 0) {
-            if (nfds == 0) { dq_push(t, msg, (size_t)n); continue; }
-            // С описателями отложить нельзя (они уже у нас на руках и в
-            // очередь не переносятся) — тогда сначала выдаём подтверждения,
-            // и только потом работу: порядок важнее экономии.
+            if (nfds == 0) { dq_push(t, msg, (size_t)n, NULL, 0); continue; }
+            // С описателями сначала выдаём подтверждения, и только
+            // потом работу: порядок важнее экономии (отложить с
+            // описателями теперь можно, но порядок команд гостя
+            // важнее — см. выше).
             while (t->completes > 0 && out_put(&o, BR_TRANSACTION_COMPLETE, NULL, 0) == 0)
                 { t->completes--; t->cpl_given++; }
         }
-        if (msg_to_br(t, s, msg, fds, nfds, &o) < 0) { dq_push(t, msg, (size_t)n); break; }
+        if (msg_to_br(t, s, msg, fds, nfds, &o) < 0) { dq_push(t, msg, (size_t)n, fds, nfds); break; }
     }
 
     // Отказы по недоступной памяти гостя — прежде подтверждений: так же
@@ -2807,7 +2826,7 @@ static int binder_write_read(struct thr *t, struct sess *s, struct binder_write_
         if (g_verbose) glog("binder: WR получено сообщение тип=%u (%d байт, ещё=%d)",
                             ((struct sb_hdr *)msg)->type, n, more);
         if (msg_to_br(t, s, msg, fds, nfds, &o) < 0) {
-            dq_push(t, msg, (size_t)n);               // отдадим следующим вызовом
+            dq_push(t, msg, (size_t)n, fds, nfds);    // отдадим следующим вызовом, описатели при нём
             break;
         }
     }

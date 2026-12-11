@@ -1172,17 +1172,23 @@ public class MainActivity extends Activity {
                                                     append("vold-stub cmd: "
                                                         + cmd + "\n");
                                                     // MountService
-                                                    // getShareStatus
-                                                    // expects 211/212,
-                                                    // 200 logs
-                                                    // Unexpected
-                                                    // response code.
+                                                    // doGetShareMethod-
+                                                    // Available expects
+                                                    // code 210
+                                                    // (ShareStatusResult)
+                                                    // with tok[2]=
+                                                    // "available"; 212
+                                                    // is ShareEnabled-
+                                                    // Result and logged
+                                                    // Unexpected response
+                                                    // code (0.5.13 field).
+                                                    // UMS unavailable.
                                                     String resp =
                                                         cmd.toString()
                                                         .startsWith(
                                                         "share status")
-                                                        ? "212 0 Share "
-                                                        + "disabled\0"
+                                                        ? "210 0 ums "
+                                                        + "unavailable\0"
                                                         : "200 0 "
                                                         + "Command okay\0";
                                                     cmd.setLength(0);

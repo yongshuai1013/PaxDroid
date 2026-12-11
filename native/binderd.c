@@ -20,9 +20,10 @@
 //     執行緒可領，無 waiting 時排隊並通知 pump。
 // HELLO / SET_CTX_MGR 的回覆 shim 直接讀（不經 SB_WAIT），故直送。
 //
-// 已知簡化（段 1 範圍外，見檔尾註）：無 refcount 計帳、無
-// BR_SPAWN_LOOPER、handle 不回收。async one-way 逐 node 序列化
-// 已實作（第十五輪，見 Node.async_* 與 async_release）。
+// 已知簡化（段 1 範圍外，見檔尾註）：無 refcount 計帳、
+// handle 不回收。async one-way 逐 node 序列化已實作（第十五
+// 輪，見 Node.async_* 與 async_release）；BR_SPAWN_LOOPER 第
+// 二十一輪補上（見 maybe_spawn）。
 
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE 1
@@ -180,6 +181,8 @@ struct Proc {
     int nconn;
     uint32_t max_threads;
     int looper_count;
+    int ever_looper;        // 曾 SB_LOOPER（libbinder 程序才 spawn）
+    int requested_threads;  // 已要求 spawn、尚未註冊的 looper 數
     struct Queue q;                 // generic 工作
     struct Node **handles;          // index = handle，0 保留給 ctx mgr
     size_t nhandles, caphandles;
@@ -219,6 +222,7 @@ struct Frame {                      // 同步交易：reply 要回原送出連�
     uint32_t code;
     uint32_t id;                    // 交易 ID（sb_txn.pad 帶）
     int nested;                     // 領走時該連線正等自己送出的回覆
+    long since;                     // 建立時刻（monotonic 秒，診斷用）
     struct Frame *next;
 };
 
@@ -288,6 +292,13 @@ static void q_push(struct Queue *q, struct Msg *m)
     if (q->tail) q->tail->next = m;
     else q->head = m;
     q->tail = m;
+}
+
+static void q_push_head(struct Queue *q, struct Msg *m)
+{
+    m->next = q->head;
+    q->head = m;
+    if (!q->tail) q->tail = m;
 }
 
 static struct Msg *q_pop(struct Queue *q)
@@ -455,6 +466,8 @@ static void pump_notify(struct Proc *p)
     }
 }
 
+static void maybe_spawn(struct Proc *p);
+
 // generic 工作投遞：回實際領走的連線（排隊中回 NULL）。
 static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
 {
@@ -476,7 +489,37 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
     int was_empty = p->q.head == NULL;
     q_push(&p->q, m);
     if (was_empty) pump_notify(p);  // 佇列空->有工作才通知，避免灌爆
+    maybe_spawn(p);
     return NULL;
+}
+
+// BR_SPAWN_LOOPER（真驅動 binder_proc_transaction）：工作排進
+// process 佇列且無 waiting 執行緒時，要求客體再開一條 looper
+// 執行緒（上限 max_threads，未設以 libbinder 預設 15 計）。
+// 缺了它，池內執行緒全被同步呼叫佔滿（巢狀呼叫互相等待）時
+// 新工作永遠沒人領：0.5.13 場 services=53 全註冊、狀態列已畫
+// 出，txns 卻在 t=35s 後凍結、SCREEN_ON/TIME_TICK broadcast
+// 連環 timeout、Watchdog 殺 system_server，CPU 0% 純死鎖；
+// 時好時壞看當場巢狀深度有沒有吃滿池子（0.5.7 曾 PASS）。
+// 只對曾註冊 looper 的 libbinder 程序發：servicemanager 是
+// 自寫小解析器，不認 BR_SPAWN_LOOPER，發給它會害它退出。
+// spawn 訊息插佇列頭：任一執行緒下次 SB_WAIT 先領到它、開新
+// 執行緒，新執行緒再領真正的工作（waitForResponse 與
+// executeCommand 都認 BR_SPAWN_LOOPER）。
+static void maybe_spawn(struct Proc *p)
+{
+    if (!p->ever_looper || p->dead || !p->q.head) return;
+    if (p->q.head->type == SB_R_SPAWN) return;  // 已有未領的請求
+    for (struct Conn *c = g_conns; c; c = c->next)
+        if (c->proc == p && !c->is_pump && !c->closing && c->waiting)
+            return;                             // 有人等工作，不必開
+    uint32_t max = p->max_threads ? p->max_threads : 15;
+    if (p->looper_count + p->requested_threads >= (int)max) return;
+    p->requested_threads++;
+    q_push_head(&p->q, msg_new(SB_R_SPAWN, NULL, 0, NULL, 0));
+    blog_(p->pid, "SPAWN_LOOPER requested looper=%d requested=%d max=%u",
+          p->looper_count, p->requested_threads, max);
+    pump_notify(p);
 }
 
 // one-way 交付：node 忙或已有排隊者就排隊，否則標忙後投遞。
@@ -914,6 +957,11 @@ static void handle_txn(struct Conn *c, int is_reply,
         f->to_proc = recipient;
         f->code = t.code;
         f->id = txn_id;
+        {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            f->since = (long)ts.tv_sec;
+        }
         f->msg = m;
         m->frame = f;
         f->next = g_frames;
@@ -1083,8 +1131,11 @@ static void handle_msg(struct Conn *c, uint16_t type,
     case SB_LOOPER: {
         uint32_t op = 0;
         if (blen >= 4) memcpy(&op, body, 4);
-        if (op == 0 || op == 1) p->looper_count++;
-        else if (op == 2 && p->looper_count > 0) p->looper_count--;
+        if (op == 0 || op == 1) {
+            p->looper_count++;
+            p->ever_looper = 1;
+            if (p->requested_threads > 0) p->requested_threads--;
+        } else if (op == 2 && p->looper_count > 0) p->looper_count--;
         blog_v(p->pid, "LOOPER op=%u count=%d", op, p->looper_count);
         break;
     }
@@ -1346,9 +1397,47 @@ int main(int argc, char **argv)
         clock_gettime(CLOCK_MONOTONIC, &now_ts);
         if (now_ts.tv_sec >= next_summary) {
             next_summary = now_ts.tv_sec + 10;
-            if (g_txns || g_replies)
+            if (g_txns || g_replies) {
                 blog_(0, "binderd summary txns=%llu replies=%llu",
                       g_txns, g_replies);
+                // 凍結診斷：未回同步 frame 與排隊中的 process。
+                // 0.5.13 場只看得到 txns 停走、看不到卡在哪筆；
+                // 年齡 >=10s 的 frame 逐筆印（上限 8 筆），排隊
+                // process 印 looper 數（上限 8 個），下一場凍結
+                // 直接點名交易與池子狀態。
+                long now_s = (long)now_ts.tv_sec;
+                int shown = 0, outstanding = 0;
+                for (struct Frame *f = g_frames; f; f = f->next) {
+                    outstanding++;
+                    if (f->since && now_s - f->since >= 10 &&
+                        shown < 8) {
+                        shown++;
+                        blog_(0, "binderd outstanding frame id=%u "
+                              "from pid=%u to pid=%u code=%u "
+                              "age=%lds delivered=%d",
+                              f->id, f->from_proc->pid,
+                              f->to_proc->pid, f->code,
+                              now_s - f->since,
+                              f->delivered != NULL);
+                    }
+                }
+                if (outstanding)
+                    blog_(0, "binderd outstanding sync frames=%d",
+                          outstanding);
+                shown = 0;
+                for (struct Proc *p = g_procs; p && shown < 8;
+                     p = p->next) {
+                    if (p->dead || !p->q.head) continue;
+                    shown++;
+                    int qn = 0;
+                    for (struct Msg *m = p->q.head; m; m = m->next)
+                        qn++;
+                    blog_(0, "binderd queued pid=%u msgs=%d "
+                          "looper=%d requested=%d max=%u",
+                          p->pid, qn, p->looper_count,
+                          p->requested_threads, p->max_threads);
+                }
+            }
         }
         int nconn = 0;
         for (struct Conn *c = g_conns; c; c = c->next) nconn++;
@@ -1415,8 +1504,9 @@ int main(int argc, char **argv)
 // - 無 refcount 計帳：SB_REF 只轉發、SB_REF_DONE/NODE_FREE 只記 log，
 //   node/handle 永不回收（process/node 記錄常駐，pid 重用靠 dead 旗
 //   與新 Proc 區分）。客體物件壽命靠客體自己的強引用維持。
-// - 無 BR_SPAWN_LOOPER：SET_MAX_THREADS/LOOPER 只記錄；工作靠現有
-//   waiting 執行緒與 pump 喚醒主執行緒領取。
+// - BR_SPAWN_LOOPER 第二十一輪補上（maybe_spawn）：工作排隊且
+//   無 waiting 執行緒時要求客體開新 looper，上限 max_threads
+//   （未設 15），只發給曾註冊 looper 的 libbinder 程序。
 // - async one-way 逐 node 序列化已實作（第十五輪）：SB_ASYNC_DONE
 //   放行下一筆，5 秒保險絲防 DONE 遺失永鎖。
 // - directed 訊息不觸發 pump 通知（領取者本來就會 SB_WAIT）；
