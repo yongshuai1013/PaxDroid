@@ -108,13 +108,17 @@ debug key: uninstall that once before installing 0.2.1-stage1.
 
 ## Status lamp
 
-A small dot in the top action bar, right of the PaxDroid app
-name. Red = guest not running
+A small dot in the bottom control bar, right of the PaxDroid
+app name at its center. Red = guest not running
 or failed, yellow = starting, green = guest boot criteria met.
 Stage 2 criteria: boot_completed property seen, a nonzero
 framebuffer frame (fbPx > 10000), and zygote still alive. The
 lamp is bound to the real criteria and drops back to red if a
 guest process exits.
 
-There is no options/overflow menu: every action (import, start,
-stop, copy log) is a button in the content area.
+Layout (SENSES-shaped, written from scratch): guest frame
+fills the screen, small status line top-left, bottom control
+bar (Menu | PaxDroid + lamp | Log), expandable panel above it
+with the real actions only (firmware import, start, stop,
+copy log, fullscreen toggle). Log view toggles from the bar
+and auto-shows on failure. No unimplemented buttons.

@@ -53,82 +53,159 @@ public class MainActivity extends Activity {
     private File guestRoot() { return new File(getFilesDir(), "guest"); }
     private File binderSock() { return new File(getFilesDir(), "binder.sock"); }
 
+    private TextView statusView;
+    private View panelView;
+    private View logScroll;
+    private View bottomBar;
+
+    private void setStatus(final String state) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                long freeMb = Runtime.getRuntime().freeMemory()
+                    / (1024 * 1024);
+                statusView.setText("stage2 / " + state
+                    + " / 0.3.3-stage2 / free " + freeMb + "MB");
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        // Lamp lives in the top action bar, right of the app
-        // name: small presence dot, Husk home avatar style
-        // (filled circle with a light stroke). The content
-        // area carries no second title row.
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        if (getActionBar() != null) getActionBar().hide();
+        float den = getResources().getDisplayMetrics().density;
+        // SENSES-shaped layout, written from scratch: guest
+        // frame fills the screen, small status line top-left,
+        // bottom control bar (Menu | PaxDroid + lamp | Log),
+        // expandable panel above it with the real actions.
+        // No fake buttons: only implemented functions appear.
+        android.widget.FrameLayout root =
+            new android.widget.FrameLayout(this);
+        root.setBackgroundColor(0xFF000000);
+        fbView = new ImageView(this);
+        fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        fbView.setBackgroundColor(0xFF000000);
+        root.addView(fbView, new android.widget.FrameLayout
+            .LayoutParams(-1, -1));
+        statusView = new TextView(this);
+        statusView.setTextSize(11);
+        statusView.setTextColor(0xFFCCCCCC);
+        statusView.setBackgroundColor(0x66000000);
+        int pad = (int) (6 * den);
+        statusView.setPadding(pad, pad, pad, pad);
+        android.widget.FrameLayout.LayoutParams slp =
+            new android.widget.FrameLayout.LayoutParams(-2, -2);
+        slp.gravity = android.view.Gravity.TOP
+            | android.view.Gravity.START;
+        root.addView(statusView, slp);
+        // Log overlay: toggled from the bottom bar, auto-shown
+        // on failure so judgement is always readable.
+        logView = new TextView(this);
+        logView.setTextIsSelectable(true);
+        logView.setTextSize(12);
+        logView.setTextColor(0xFFEEEEEE);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(logView);
+        scroll.setBackgroundColor(0xE6111111);
+        logScroll = scroll;
+        android.widget.FrameLayout.LayoutParams llp =
+            new android.widget.FrameLayout.LayoutParams(-1, -1);
+        llp.bottomMargin = (int) (56 * den);
+        root.addView(scroll, llp);
+        // Expandable panel (bottom sheet shape).
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(0xFF222222);
+        panel.setPadding(pad, pad, pad, pad);
+        final TextView fwStatus = new TextView(this);
+        fwStatus.setTextColor(0xFFEEEEEE);
+        fwStatus.setTextSize(13);
+        File sm0 = new File(guestRoot(),
+            "system/bin/servicemanager");
+        fwStatus.setText(sm0.exists()
+            ? "Firmware: imported (soju 2.3.6 tree present)"
+            : "Firmware: none imported yet");
+        panel.addView(fwStatus);
+        Button imp = new Button(this);
+        imp.setText("Firmware: import stock factory zip");
+        Button start = new Button(this);
+        start.setText("Start (stage 2: zygote -> desktop)");
+        Button stop = new Button(this);
+        stop.setText("Stop guest");
+        Button copy = new Button(this);
+        copy.setText("Copy log");
+        Button full = new Button(this);
+        full.setText("Fullscreen: hide/show bars");
+        panel.addView(imp);
+        panel.addView(start);
+        panel.addView(stop);
+        panel.addView(copy);
+        panel.addView(full);
+        panelView = panel;
+        panel.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams plp =
+            new android.widget.FrameLayout.LayoutParams(-1, -2);
+        plp.gravity = android.view.Gravity.BOTTOM;
+        plp.bottomMargin = (int) (56 * den);
+        root.addView(panel, plp);
+        // Bottom control bar: Menu | PaxDroid + lamp | Log.
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(0xFF1A1A1A);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        Button menu = new Button(this);
+        menu.setText("Menu");
+        Button logBtn = new Button(this);
+        logBtn.setText("Log");
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.HORIZONTAL);
+        center.setGravity(android.view.Gravity.CENTER);
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(20);
+        title.setTextSize(17);
         title.setTextColor(0xFFFFFFFF);
         lampView = new View(this);
-        int dot = (int) (12 * getResources().getDisplayMetrics().density);
+        int dot = (int) (12 * den);
         LinearLayout.LayoutParams lp =
             new LinearLayout.LayoutParams(dot, dot);
         lp.leftMargin = dot / 2;
         lp.gravity = android.view.Gravity.CENTER_VERTICAL;
         lampView.setLayoutParams(lp);
         setLampDrawable(0xFFD32F2F);
-        titleRow.addView(title);
-        titleRow.addView(lampView);
-        android.app.ActionBar bar = getActionBar();
-        if (bar != null) {
-            bar.setDisplayShowTitleEnabled(false);
-            bar.setDisplayShowCustomEnabled(true);
-            bar.setCustomView(titleRow,
-                new android.app.ActionBar.LayoutParams(
-                    android.app.ActionBar.LayoutParams.WRAP_CONTENT,
-                    android.app.ActionBar.LayoutParams.WRAP_CONTENT,
-                    android.view.Gravity.CENTER_VERTICAL
-                        | android.view.Gravity.START));
-        } else {
-            root.addView(titleRow);
-        }
-        TextView ver = new TextView(this);
-        ver.setText("0.3.2-stage2");
-        ver.setTextSize(12);
-        root.addView(ver);
-        Button imp = new Button(this);
-        imp.setText("Import firmware");
-        Button start = new Button(this);
-        start.setText("Start stage 2 (zygote -> desktop)");
-        Button stop = new Button(this);
-        stop.setText("Stop guest");
-        Button copy = new Button(this);
-        copy.setText("Copy log");
-        // Layout: buttons always visible at top, guest frame
-        // preview capped to a fixed-height window, log takes
-        // the remaining space and scrolls. A black/failed
-        // guest must never push the log off screen.
-        fbView = new ImageView(this);
-        fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        fbView.setBackgroundColor(0xFF000000);
-        int fbH = (int) (200 * getResources()
-            .getDisplayMetrics().density);
-        fbView.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, fbH));
-        logView = new TextView(this);
-        logView.setTextIsSelectable(true);
-        logView.setTextSize(12);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(logView);
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(imp);
-        root.addView(start);
-        root.addView(stop);
-        root.addView(copy);
-        root.addView(fbView);
-        root.addView(scroll);
+        center.addView(title);
+        center.addView(lampView);
+        bar.addView(menu);
+        bar.addView(center, new LinearLayout.LayoutParams(
+            0, -2, 1f));
+        bar.addView(logBtn);
+        bottomBar = bar;
+        android.widget.FrameLayout.LayoutParams blp =
+            new android.widget.FrameLayout.LayoutParams(-1,
+                (int) (56 * den));
+        blp.gravity = android.view.Gravity.BOTTOM;
+        root.addView(bar, blp);
         setContentView(root);
+        setStatus("not running");
+        menu.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                panelView.setVisibility(panelView.getVisibility()
+                    == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+        });
+        logBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                logScroll.setVisibility(logScroll.getVisibility()
+                    == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+        });
+        full.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int vis = statusView.getVisibility() == View.VISIBLE
+                    ? View.GONE : View.VISIBLE;
+                statusView.setVisibility(vis);
+                panelView.setVisibility(View.GONE);
+            }
+        });
         imp.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -139,6 +216,7 @@ public class MainActivity extends Activity {
         });
         start.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                panelView.setVisibility(View.GONE);
                 new Thread(new Runnable() {
                     @Override public void run() { startStage2(); }
                 }).start();
@@ -157,7 +235,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.2-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.3-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -202,9 +280,15 @@ public class MainActivity extends Activity {
         append("lamp=" + (guestGreen ? "green"
             : color == 0xFFF9A825 ? "yellow" : "red")
             + " (" + why + ")\n");
+        setStatus(why);
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 setLampDrawable(color);
+                if (color == 0xFFD32F2F && logScroll != null
+                        && (why.contains("failed")
+                            || why.contains("exception")
+                            || why.contains("exited")))
+                    logScroll.setVisibility(View.VISIBLE);
             }
         });
     }
