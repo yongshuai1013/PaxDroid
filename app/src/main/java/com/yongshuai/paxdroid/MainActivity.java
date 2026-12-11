@@ -55,10 +55,10 @@ public class MainActivity extends Activity {
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         lampView = new TextView(this);
         lampView.setText("\u25CF");
-        lampView.setTextSize(22);
+        lampView.setTextSize(10);
         lampView.setTextColor(0xFFD32F2F);
         TextView title = new TextView(this);
-        title.setText(" PaxDroid 0.2.2-stage1");
+        title.setText(" PaxDroid 0.2.3-stage1");
         title.setTextSize(20);
         titleRow.addView(lampView);
         titleRow.addView(title);
@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.2.2-stage1 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.2.3-stage1 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -349,7 +349,36 @@ public class MainActivity extends Activity {
         env.put("GUEST_UID", Integer.toString(uid));
         env.put("GUEST_GID", Integer.toString(gid));
         env.put("TMPDIR", "/data/local/tmp");
+        // Framebuffer geometry must match the fb0 backing file
+        // (see ensureFramebuffer) and qemu guest_fb defaults.
+        env.put("GUEST_FB_W", "480");
+        env.put("GUEST_FB_H", "800");
         return env;
+    }
+
+    // Guest /dev/graphics/fb0 is a plain backing file; qemu's
+    // guest_fb intercepts FBIOGET_* ioctls on fds whose path ends
+    // in dev/graphics/fb0 and answers with 480x800 RGB565 (the
+    // Nexus S panel). Without the file, gralloc.default's
+    // fb_device_open fails, FramebufferNativeWindow leaves the
+    // device null, and SurfaceFlinger segfaults in
+    // DisplayHardware::init before ADD_SERVICE (0.2.2 field log).
+    private void ensureFramebuffer() throws Exception {
+        File dir = new File(guestRoot(), "dev/graphics");
+        dir.mkdirs();
+        File fb = new File(dir, "fb0");
+        long want = 480L * 800L * 2L;
+        if (!fb.exists() || fb.length() != want) {
+            java.io.RandomAccessFile raf =
+                new java.io.RandomAccessFile(fb, "rw");
+            raf.setLength(want);
+            raf.close();
+            append("framebuffer backing file created: dev/graphics/fb0 "
+                + want + " bytes (480x800 RGB565)\n");
+        } else {
+            append("framebuffer backing file present: dev/graphics/fb0 "
+                + fb.length() + " bytes\n");
+        }
     }
 
     private void startStage1() {
@@ -382,6 +411,7 @@ public class MainActivity extends Activity {
             append("\n== stage 1 start ==\n");
             setLamp(0xFFF9A825, "starting");
             // 1. property first (AE order), area file + socket.
+            ensureFramebuffer();
             writePropArea();
             if (!propRunning) startPropertyService();
             String nativeDir = getApplicationInfo().nativeLibraryDir;
