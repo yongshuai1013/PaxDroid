@@ -34,6 +34,7 @@ import java.util.Map;
 // translation. No guest image is bundled; no boot decoration.
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1;
+    private static final int REQ_DOWNLOAD = 2;
     private TextView logView;
     private View lampView;
     private ImageView fbView;
@@ -42,19 +43,6 @@ public class MainActivity extends Activity {
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
 
-    // SENSES-shaped bottom small line, English labels, real
-    // values only: avg guest frame rate since start, system
-    // state + uptime, input/touch honestly "none" until the
-    // input bridge exists.
-    private String bottomLine(String state) {
-        long up = guestStartMs > 0
-            ? (System.currentTimeMillis() - guestStartMs) / 1000 : 0;
-        double fps = up > 0 ? (double) fbFrames / up : 0;
-        return String.format(java.util.Locale.US,
-            "%.1f fps \u00b7 sys: %s %d:%02d"
-            + " \u00b7 in: none \u00b7 touch: none",
-            fps, state, up / 60, up % 60);
-    }
     private volatile boolean sawBootCompleted;
     private final java.util.Set<String> servicesSeen =
         java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
@@ -71,103 +59,7 @@ public class MainActivity extends Activity {
     private File binderSock() { return new File(getFilesDir(), "binder.sock"); }
 
     private TextView statusView;
-    private View panelView;
     private View logScroll;
-    private View bottomBar;
-    private TextView bottomStatus;
-
-    // Dark-gray rounded panel button with a colored label.
-    private void stylePanelButton(Button b, int color, float den) {
-        android.graphics.drawable.GradientDrawable bg =
-            new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFF2C2C2E);
-        bg.setCornerRadius(8 * den);
-        b.setBackground(bg);
-        b.setTextColor(color);
-        b.setTextSize(12);
-        b.setPadding(0, 0, 0, 0);
-        b.setAllCaps(false);
-        b.setMinHeight((int) (36 * den));
-        b.setMinimumHeight((int) (36 * den));
-    }
-
-    private LinearLayout gridRow(float den, Button a, Button b,
-            Button c, Button d) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = (int) (4 * den);
-        row.setPadding(0, gap, 0, 0);
-        Button[] bs = {a, b, c, d};
-        for (int i = 0; i < bs.length; i++) {
-            if (bs[i] == null) {
-                row.addView(new View(this),
-                    new LinearLayout.LayoutParams(0, 1, 1f));
-                continue;
-            }
-            LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(0, -2, 1f);
-            if (i > 0) lp.leftMargin = gap;
-            row.addView(bs[i], lp);
-        }
-        return row;
-    }
-
-    // Back/home icons drawn as vector strokes in one shared
-    // bounding box: text glyphs (U+2039 vs U+2302) at equal sp
-    // have unequal ink size -- home looked bigger than back
-    // (0.4.8 field). Same box, same stroke, same visual size.
-    private static class BarIconDrawable
-            extends android.graphics.drawable.Drawable {
-        private final boolean home;
-        private final float den;
-        BarIconDrawable(boolean home, float den) {
-            this.home = home; this.den = den;
-        }
-        @Override public void draw(android.graphics.Canvas c) {
-            android.graphics.Rect b = getBounds();
-            float box = 30 * den;
-            float cx = b.exactCenterX(), cy = b.exactCenterY();
-            float l = cx - box / 2, t = cy - box / 2;
-            float r = cx + box / 2, bo = cy + box / 2;
-            android.graphics.Paint paint =
-                new android.graphics.Paint(
-                    android.graphics.Paint.ANTI_ALIAS_FLAG);
-            paint.setColor(0xFFCCCCCC);
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeWidth(3.2f * den);
-            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-            android.graphics.Path path = new android.graphics.Path();
-            if (home) {
-                path.moveTo(l, cy - box * 0.05f);
-                path.lineTo(cx, t);
-                path.lineTo(r, cy - box * 0.05f);
-                path.moveTo(l + box * 0.14f, cy - box * 0.18f);
-                path.lineTo(l + box * 0.14f, bo);
-                path.lineTo(r - box * 0.14f, bo);
-                path.lineTo(r - box * 0.14f, cy - box * 0.18f);
-            } else {
-                path.moveTo(r - box * 0.18f, t);
-                path.lineTo(l + box * 0.18f, cy);
-                path.lineTo(r - box * 0.18f, bo);
-            }
-            c.drawPath(path, paint);
-        }
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(
-            android.graphics.ColorFilter f) {}
-        @Override public int getOpacity() {
-            return android.graphics.PixelFormat.TRANSLUCENT;
-        }
-    }
-
-    private void styleBarIcon(Button b, float den, boolean home) {
-        b.setBackground(new BarIconDrawable(home, den));
-        b.setText("");
-        b.setPadding(0, 0, 0, 0);
-        b.setMinWidth((int) (128 * den));
-        b.setMinHeight((int) (56 * den));
-    }
 
     private void setStatus(final String state) {
         guestState = state;
@@ -186,35 +78,8 @@ public class MainActivity extends Activity {
                     + "stage: " + (tree ? "tree ready"
                         : "no tree") + "\n"
                     + "state: free memory, MB = " + freeMb);
-                if (bottomStatus != null)
-                    bottomStatus.setText(bottomLine(state));
             }
         });
-    }
-
-    private boolean immersiveOn = false;
-
-    private void applyImmersive() {
-        // Default OFF (user correction 2026-12-11): host status
-        // and navigation bars stay visible; Fullscreen toggles.
-        if (!immersiveOn) {
-            getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_VISIBLE);
-            return;
-        }
-        getWindow().getDecorView().setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            | View.SYSTEM_UI_FLAG_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyImmersive();
     }
 
     @Override
@@ -222,33 +87,43 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         if (getActionBar() != null) getActionBar().hide();
         float den = getResources().getDisplayMetrics().density;
-        // SENSES-shaped layout, written from scratch: guest
-        // frame fills the screen, small status line top-left,
-        // bottom control bar (Menu | PaxDroid + lamp | Log),
-        // expandable panel above it with the real actions.
-        // No fake buttons: only implemented functions appear.
-        android.widget.FrameLayout root =
-            new android.widget.FrameLayout(this);
+        // Simple functional shell (user 2026-12-11: drop the
+        // SENSES-shaped imitation UI): title + lamp dot, guest
+        // frame, plain button rows, log area. Real actions only.
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF000000);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int pad = (int) (8 * den);
+        titleRow.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText("PaxDroid");
+        title.setTextSize(18);
+        title.setTextColor(0xFFEEEEEE);
+        titleRow.addView(title);
+        lampView = new View(this);
+        int dot = (int) (12 * den);
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(dot, dot);
+        lp.leftMargin = dot;
+        lampView.setLayoutParams(lp);
+        setLampDrawable(0xFFD32F2F);
+        titleRow.addView(lampView);
+        statusView = new TextView(this);
+        statusView.setTextSize(11);
+        statusView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        statusView.setTextColor(0xFFCCCCCC);
+        LinearLayout.LayoutParams stlp =
+            new LinearLayout.LayoutParams(0, -2, 1f);
+        stlp.leftMargin = dot;
+        titleRow.addView(statusView, stlp);
+        root.addView(titleRow);
         fbView = new ImageView(this);
         fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         fbView.setBackgroundColor(0xFF000000);
-        root.addView(fbView, new android.widget.FrameLayout
-            .LayoutParams(-1, -1));
-        statusView = new TextView(this);
-        statusView.setTextSize(10);
-        statusView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        statusView.setTextColor(0xFFCCCCCC);
-        statusView.setBackgroundColor(0x66000000);
-        int pad = (int) (6 * den);
-        statusView.setPadding(pad, pad, pad, pad);
-        android.widget.FrameLayout.LayoutParams slp =
-            new android.widget.FrameLayout.LayoutParams(-2, -2);
-        slp.gravity = android.view.Gravity.TOP
-            | android.view.Gravity.START;
-        root.addView(statusView, slp);
-        // Log overlay: toggled from the bottom bar, auto-shown
-        // on failure so judgement is always readable.
+        root.addView(fbView, new LinearLayout.LayoutParams(-1, 0, 1f));
         logView = new TextView(this);
         logView.setTextIsSelectable(true);
         logView.setTextSize(10);
@@ -256,190 +131,54 @@ public class MainActivity extends Activity {
         logView.setTextColor(0xFFEEEEEE);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(logView);
-        scroll.setBackgroundColor(0xE6111111);
+        scroll.setBackgroundColor(0xFF111111);
         logScroll = scroll;
         scroll.setVisibility(View.GONE);
-        android.widget.FrameLayout.LayoutParams llp =
-            new android.widget.FrameLayout.LayoutParams(-1, -1);
-        llp.bottomMargin = (int) (74 * den);
-        root.addView(scroll, llp);
-        // Expandable panel (bottom sheet shape): dark rounded
-        // sheet, drag handle, firmware row with purple action,
-        // grid of dark-gray rounded buttons with colored labels.
-        // Shape/colors written from scratch; real actions only.
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        android.graphics.drawable.GradientDrawable sheet =
-            new android.graphics.drawable.GradientDrawable();
-        sheet.setColor(0xFF1C1C1E);
-        float r = 18 * den;
-        sheet.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        panel.setBackground(sheet);
-        panel.setPadding((int) (10 * den), (int) (8 * den),
-            (int) (10 * den), (int) (10 * den));
-        View handle = new View(this);
-        android.graphics.drawable.GradientDrawable hd =
-            new android.graphics.drawable.GradientDrawable();
-        hd.setColor(0xFF48484A);
-        hd.setCornerRadius(2 * den);
-        handle.setBackground(hd);
-        LinearLayout.LayoutParams hlp = new LinearLayout
-            .LayoutParams((int) (40 * den), (int) (4 * den));
-        hlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        hlp.bottomMargin = (int) (12 * den);
-        panel.addView(handle, hlp);
-        LinearLayout fwRow = new LinearLayout(this);
-        fwRow.setOrientation(LinearLayout.HORIZONTAL);
-        fwRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        final TextView fwStatus = new TextView(this);
-        fwStatus.setTextColor(0xFFEEEEEE);
-        fwStatus.setTextSize(13);
-        File sm0 = new File(guestRoot(),
-            "system/bin/servicemanager");
-        fwStatus.setText(sm0.exists()
-            ? "Firmware: soju 2.3.6 imported"
-            : "Firmware: none imported");
-        Button imp = new Button(this);
-        imp.setText("Firmware");
-        stylePanelButton(imp, 0xFFBF5AF2, den);
-        fwRow.addView(fwStatus, new LinearLayout.LayoutParams(
-            0, -2, 1f));
-        fwRow.addView(imp);
-        panel.addView(fwRow);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         Button start = new Button(this);
         start.setText("Start");
-        stylePanelButton(start, 0xFF30D158, den);
         Button stop = new Button(this);
         stop.setText("Stop");
-        stylePanelButton(stop, 0xFFFF453A, den);
         Button logs = new Button(this);
         logs.setText("Logs");
-        stylePanelButton(logs, 0xFFFF9F0A, den);
+        Button download = new Button(this);
+        download.setText("Download log");
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        Button[] r1 = {start, stop, logs, download};
+        for (Button b : r1)
+            row1.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(row1);
+        Button imp = new Button(this);
+        imp.setText("Import firmware");
         Button copy = new Button(this);
         copy.setText("Copy log");
-        stylePanelButton(copy, 0xFFEEEEEE, den);
-        Button full = new Button(this);
-        full.setText("Fullscreen");
-        stylePanelButton(full, 0xFF64D2FF, den);
-        panel.addView(gridRow(den, start, stop, logs, full));
-        panel.addView(gridRow(den, copy, null, null, null));
-        panelView = panel;
-        panel.setVisibility(View.GONE);
-        android.widget.FrameLayout.LayoutParams plp =
-            new android.widget.FrameLayout.LayoutParams(-1, -2);
-        plp.gravity = android.view.Gravity.BOTTOM;
-        plp.bottomMargin = (int) (74 * den);
-        root.addView(panel, plp);
-        // Bottom control bar: back icon | PaxDroid + lamp at
-        // its right | home icon. Icons are text glyphs drawn
-        // by the platform font; no bundled assets.
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setBackgroundColor(0xFF000000);
-        bottomStatus = new TextView(this);
-        bottomStatus.setTextSize(9);
-        bottomStatus.setSingleLine(true);
-        bottomStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        bottomStatus.setTypeface(android.graphics.Typeface.MONOSPACE);
-        bottomStatus.setTextColor(0xFF8E8E93);
-        bottomStatus.setGravity(android.view.Gravity.CENTER);
-        bar.addView(bottomStatus, new LinearLayout.LayoutParams(
-            -1, (int) (18 * den)));
-        LinearLayout barRow = new LinearLayout(this);
-        barRow.setOrientation(LinearLayout.HORIZONTAL);
-        barRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        bar.addView(barRow, new LinearLayout.LayoutParams(
-            -1, (int) (56 * den)));
-        Button logBtn = new Button(this);
-        logBtn.setContentDescription("Back: close panel and log");
-        styleBarIcon(logBtn, den, false);
-        Button fullBtn = new Button(this);
-        fullBtn.setContentDescription("Home: open menu panel");
-        styleBarIcon(fullBtn, den, true);
-        LinearLayout center = new LinearLayout(this);
-        center.setOrientation(LinearLayout.HORIZONTAL);
-        center.setGravity(android.view.Gravity.CENTER);
-        // Central square key (feature-phone center-key shape,
-        // user-specified): plain black rounded square, no
-        // text, lamp at its right; tap toggles the panel.
-        // Sized/placed in the measured SENSES center zone.
-        Button title = new Button(this);
-        title.setText("");
-        title.setContentDescription("Menu: toggle panel");
-        android.graphics.drawable.GradientDrawable key =
-            new android.graphics.drawable.GradientDrawable();
-        key.setColor(0xFF1C1C1E);
-        key.setCornerRadius(8 * den);
-        key.setStroke(Math.max(1, (int) den), 0xFF48484A);
-        title.setBackground(key);
-        title.setMinWidth(0);
-        title.setMinimumWidth(0);
-        title.setMinHeight(0);
-        title.setMinimumHeight(0);
-        title.setPadding(0, 0, 0, 0);
-        title.setLayoutParams(new LinearLayout.LayoutParams(
-            (int) (64 * den), (int) (40 * den)));
-        lampView = new View(this);
-        int dot = (int) (12 * den);
-        LinearLayout.LayoutParams lp =
-            new LinearLayout.LayoutParams(dot, dot);
-        lp.leftMargin = dot / 2;
-        lp.gravity = android.view.Gravity.CENTER_VERTICAL;
-        lampView.setLayoutParams(lp);
-        setLampDrawable(0xFFD32F2F);
-        center.addView(title);
-        center.addView(lampView);
-        barRow.addView(logBtn);
-        barRow.addView(center, new LinearLayout.LayoutParams(
-            0, -2, 1f));
-        barRow.addView(fullBtn);
-        bottomBar = bar;
-        android.widget.FrameLayout.LayoutParams blp =
-            new android.widget.FrameLayout.LayoutParams(-1,
-                (int) (74 * den));
-        blp.gravity = android.view.Gravity.BOTTOM;
-        root.addView(bar, blp);
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(imp, new LinearLayout.LayoutParams(0, -2, 1f));
+        row2.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(row2);
         setContentView(root);
-        applyImmersive();
         setStatus("not running");
-        // Tap the center PaxDroid name/icon (lamp at its
-        // right) to pop the menu panel up, SENSES shape.
-        center.setClickable(true);
-        View.OnClickListener centerTap =
-            new View.OnClickListener() {
+        start.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                panelView.setVisibility(panelView.getVisibility()
-                    == View.VISIBLE ? View.GONE : View.VISIBLE);
-            }
-        };
-        center.setOnClickListener(centerTap);
-        title.setOnClickListener(centerTap);
-        fullBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                panelView.setVisibility(View.VISIBLE);
+                new Thread(new Runnable() {
+                    @Override public void run() { startStage2(); }
+                }).start();
             }
         });
-        logBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                panelView.setVisibility(View.GONE);
-                logScroll.setVisibility(View.GONE);
-                statusView.setVisibility(View.VISIBLE);
-            }
+        stop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { stopGuest(); }
         });
         logs.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                panelView.setVisibility(View.GONE);
                 boolean show = logScroll.getVisibility() != View.VISIBLE;
                 logScroll.setVisibility(show ? View.VISIBLE : View.GONE);
-                statusView.setVisibility(show ? View.GONE : View.VISIBLE);
+                fbView.setVisibility(show ? View.GONE : View.VISIBLE);
             }
         });
-        full.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                immersiveOn = !immersiveOn;
-                applyImmersive();
-                panelView.setVisibility(View.GONE);
-            }
+        download.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { downloadLog(); }
         });
         imp.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -448,17 +187,6 @@ public class MainActivity extends Activity {
                 i.setType("*/*");
                 startActivityForResult(i, REQ_IMPORT);
             }
-        });
-        start.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                panelView.setVisibility(View.GONE);
-                new Thread(new Runnable() {
-                    @Override public void run() { startStage2(); }
-                }).start();
-            }
-        });
-        stop.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { stopGuest(); }
         });
         copy.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -470,19 +198,93 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.9-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid " + versionName()
+            + " ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
-              + "Tap Start stage 2.\n"
+              + "Tap Start.\n"
             : "no guest tree yet. Tap Import firmware and pick the "
               + "stock factory zip.\n");
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(
+                getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "unknown-version";
+        }
+    }
+
+    // Save the full log to the host Download folder so it can
+    // be picked up from the phone file manager. MediaStore on
+    // API 29+ (no permission), SAF create-document below that.
+    private void downloadLog() {
+        String name = "paxdroid-log-"
+            + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",
+                java.util.Locale.US).format(new java.util.Date())
+            + ".txt";
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            try {
+                android.content.ContentValues cv =
+                    new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME,
+                    name);
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE,
+                    "text/plain");
+                cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH,
+                    android.os.Environment.DIRECTORY_DOWNLOADS);
+                android.net.Uri uri = getContentResolver().insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    cv);
+                if (uri == null) throw new Exception("insert returned null");
+                java.io.OutputStream out =
+                    getContentResolver().openOutputStream(uri);
+                synchronized (log) {
+                    out.write(log.toString()
+                        .getBytes(StandardCharsets.UTF_8));
+                }
+                out.close();
+                append("log downloaded: Download/" + name + "\n");
+                Toast.makeText(this, "saved to Download/" + name,
+                    Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                append("[log download failed: " + e + "]\n");
+                Toast.makeText(this, "download failed: " + e,
+                    Toast.LENGTH_LONG).show();
+            }
+        } else {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            startActivityForResult(i, REQ_DOWNLOAD);
+        }
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_IMPORT || res != RESULT_OK || data == null) return;
+        if (res != RESULT_OK || data == null) return;
+        if (req == REQ_DOWNLOAD) {
+            try {
+                java.io.OutputStream out =
+                    getContentResolver().openOutputStream(data.getData());
+                synchronized (log) {
+                    out.write(log.toString()
+                        .getBytes(StandardCharsets.UTF_8));
+                }
+                out.close();
+                append("log downloaded via SAF\n");
+                Toast.makeText(this, "log saved",
+                    Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                append("[log download failed: " + e + "]\n");
+            }
+            return;
+        }
+        if (req != REQ_IMPORT) return;
         final android.net.Uri uri = data.getData();
         new Thread(new Runnable() {
             @Override public void run() {
@@ -524,7 +326,8 @@ public class MainActivity extends Activity {
                             || why.contains("exception")
                             || why.contains("exited")))
                     { logScroll.setVisibility(View.VISIBLE);
-                      statusView.setVisibility(View.GONE); }
+                      if (fbView != null)
+                          fbView.setVisibility(View.GONE); }
             }
         });
     }
@@ -906,6 +709,57 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Guest has no Bluetooth hardware. BluetoothService in
+    // system_server connects to dbus-daemon with EXTERNAL auth:
+    // it claims guest uid 1000 but SO_PEERCRED on the host
+    // socket reports the host app uid, the daemon never replies
+    // ("Did not receive a reply", 0.5.0 field), libdbus asserts
+    // on the NULL connection and system_server segfaults at
+    // services=24. Stock SystemServer only constructs
+    // BluetoothService when FEATURE_BLUETOOTH is declared, so
+    // drop that one feature line from the handheld permissions
+    // file (idempotent, logged, rest of file untouched).
+    private void ensureNoBluetoothFeature() {
+        File f = new File(guestRoot(),
+            "system/etc/permissions/handheld_core_hardware.xml");
+        if (!f.isFile()) {
+            append("taming: no handheld_core_hardware.xml"
+                + ", bluetooth feature left alone\n");
+            return;
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            BufferedReader r = new BufferedReader(
+                new InputStreamReader(new FileInputStream(f),
+                    StandardCharsets.UTF_8));
+            String line;
+            boolean removed = false;
+            while ((line = r.readLine()) != null) {
+                if (line.contains(
+                        "android.hardware.bluetooth\"")) {
+                    removed = true;
+                    continue;
+                }
+                sb.append(line).append("\n");
+            }
+            r.close();
+            if (removed) {
+                FileOutputStream out = new FileOutputStream(f);
+                out.write(sb.toString()
+                    .getBytes(StandardCharsets.UTF_8));
+                out.close();
+                append("taming: removed android.hardware.bluetooth"
+                    + " feature (no BT hardware; BluetoothService"
+                    + " dbus EXTERNAL auth cannot pass host"
+                    + " SO_PEERCRED)\n");
+            } else {
+                append("taming: bluetooth feature already removed\n");
+            }
+        } catch (Exception e) {
+            append("[taming bluetooth feature failed: " + e + "]\n");
+        }
+    }
+
     // Writable /sys nodes stock init.rc chowns/chmods and guest
     // services open at startup. Missing /sys/power/wake_lock made
     // mediaserver log "fatal error opening" in the 0.3.4 field;
@@ -1283,13 +1137,6 @@ public class MainActivity extends Activity {
                         }
                         if (nz != fbNonZeroPx) fbFrames++;
                         fbNonZeroPx = nz;
-                        final String bl = bottomLine(guestState);
-                        runOnUiThread(new Runnable() {
-                            @Override public void run() {
-                                if (bottomStatus != null)
-                                    bottomStatus.setText(bl);
-                            }
-                        });
                         final Bitmap bmp = Bitmap.createBitmap(px, 480, 800,
                             Bitmap.Config.ARGB_8888);
                         runOnUiThread(new Runnable() {
@@ -1339,6 +1186,7 @@ public class MainActivity extends Activity {
             setLamp(0xFFF9A825, "starting");
             ensureSkeleton();
             ensureNoSetupWizard();
+            ensureNoBluetoothFeature();
             ensureSysFiles();
             ensureGuestLogFiles();
             File fwRes = new File(guestRoot(),
