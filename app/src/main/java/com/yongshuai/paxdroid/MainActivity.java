@@ -216,6 +216,34 @@ public class MainActivity extends Activity {
         sendKey(116);
     }
 
+    // 0.7.1 field: HOME 172 sent repeatedly, guest-touch.kl
+    // loaded by EventHub, yet guest never went home (GB
+    // PhoneWindowManager HOME path inert in this shape).
+    // Host sends key plus am HOME intent, the same proven
+    // path desktop recovery uses.
+    private void goHome() {
+        sendKey(172);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    spawnGuest("am-home", "/system/bin/app_process",
+                        new String[]{"/system/bin",
+                            "com.android.commands.am.Am", "start",
+                            "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.HOME"},
+                        1000, 1000, null,
+                        java.util.Collections.singletonMap(
+                            "CLASSPATH",
+                            "/system/framework/am.jar"));
+                    append("input: home intent sent\n");
+                } catch (Exception e) {
+                    append("[input home intent failed: " + e
+                        + "]\n");
+                }
+            }
+        }).start();
+    }
+
     private TextView statusView;
     private View logScroll;
 
@@ -333,6 +361,7 @@ public class MainActivity extends Activity {
             kb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (code == 116) togglePower();
+                    else if (code == 172) goHome();
                     else sendKey(code);
                 }
             });
