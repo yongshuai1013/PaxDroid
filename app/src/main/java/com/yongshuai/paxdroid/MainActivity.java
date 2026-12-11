@@ -105,8 +105,13 @@ public class MainActivity extends Activity {
     private void setStatus(final String state) {
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                long freeMb = Runtime.getRuntime().freeMemory()
-                    / (1024 * 1024);
+                android.app.ActivityManager am =
+                    (android.app.ActivityManager)
+                    getSystemService(Context.ACTIVITY_SERVICE);
+                android.app.ActivityManager.MemoryInfo mi =
+                    new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                long freeMb = mi.availMem / (1024 * 1024);
                 boolean tree = new File(guestRoot(),
                     "system/bin/servicemanager").exists();
                 statusView.setText("stage: display surface\n"
@@ -114,7 +119,7 @@ public class MainActivity extends Activity {
                         : "no tree") + "\n"
                     + "state: " + state + "\n"
                     + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.4.0-stage2");
+                    + "stage: 0.4.1-stage2");
             }
         });
     }
@@ -176,6 +181,7 @@ public class MainActivity extends Activity {
         scroll.addView(logView);
         scroll.setBackgroundColor(0xE6111111);
         logScroll = scroll;
+        scroll.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams llp =
             new android.widget.FrameLayout.LayoutParams(-1, -1);
         llp.bottomMargin = (int) (64 * den);
@@ -325,6 +331,8 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 int vis = statusView.getVisibility() == View.VISIBLE
                     ? View.GONE : View.VISIBLE;
+                if (logScroll.getVisibility() == View.VISIBLE)
+                    vis = View.GONE;
                 statusView.setVisibility(vis);
                 panelView.setVisibility(View.GONE);
             }
@@ -358,7 +366,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.0-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.1-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -428,7 +436,31 @@ public class MainActivity extends Activity {
         lampView.setBackground(d);
     }
 
+    private String lastGlog;
+    private int glogRepeat;
+
     private void append(final String s) {
+        // Collapse consecutive identical guest-log lines (SF
+        // screen loop flooded judgement in 0.4.0 field); the
+        // repeat count flushes before the next distinct line,
+        // so monitor/judgement stay visible and countable.
+        boolean screenLoop = s.startsWith("glog/")
+            && (s.contains("give-up screen")
+                || s.contains("about to return"));
+        if ((s.startsWith("glog/") && s.equals(lastGlog))
+                || (screenLoop && lastGlog != null
+                    && (lastGlog.contains("give-up screen")
+                        || lastGlog.contains("about to return")))) {
+            glogRepeat++;
+            return;
+        }
+        if (glogRepeat > 0) {
+            String summary = "glog: (previous line repeated x"
+                + glogRepeat + ")\n";
+            synchronized (log) { log.append(summary); }
+            glogRepeat = 0;
+        }
+        lastGlog = s.startsWith("glog/") ? s : null;
         if (s.contains("ADD_SERVICE name=SurfaceFlinger"))
             sawAddService = true;
         if (sawAddService && s.contains("REPLY delivered"))
@@ -735,8 +767,6 @@ public class MainActivity extends Activity {
             {"sys/power/state", "on\n"},
             {"sys/power/wake_lock", ""},
             {"sys/power/wake_unlock", ""},
-            {"sys/power/wait_for_fb_sleep", ""},
-            {"sys/power/wait_for_fb_wake", ""},
             {"sys/class/power_supply/battery/status", "Discharging\n"},
             {"sys/class/power_supply/battery/capacity", "80\n"},
             {"sys/class/power_supply/battery/present", "1\n"},
@@ -776,6 +806,20 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 append("[sys file " + files[i][0] + ": " + e + "]\n");
             }
+        }
+        // wait_for_fb_* must NOT exist as plain files: qemu
+        // (SENSES guest_fs fbwait) answers those nodes only
+        // when absent from the tree -- sleep blocks forever,
+        // wake says "awake". Planted empty files (0.3.9)
+        // disabled that and SF's early-suspend thread spun
+        // give-up/return screen on instant EOF (0.4.0 field).
+        String[] fbwait = {"sys/power/wait_for_fb_sleep",
+            "sys/power/wait_for_fb_wake"};
+        for (int i = 0; i < fbwait.length; i++) {
+            File f = new File(guestRoot(), fbwait[i]);
+            if (f.exists() && f.delete())
+                append("skeleton: removed planted " + fbwait[i]
+                    + " (qemu answers fb-wait nodes)\n");
         }
         append("skeleton: /sys power/led nodes ready\n");
     }
