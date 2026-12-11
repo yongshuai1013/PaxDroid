@@ -27,6 +27,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 // Stage 1 shell: import a user-supplied stock firmware package,
 // then host-orchestrate the guest: property service first, then
@@ -1100,6 +1103,106 @@ public class MainActivity extends Activity {
             + " files restored, " + present + " already present; "
             + "LiveWallpapers/SetupWizard stay parked)\n");
     }
+
+    // RS black layer (0.6.8 field, option A applied): desktop
+    // still status-bar-only fbPx=1212, services=53, no ANR.
+    // dumpsys layers: ImageWallpaper + Launcher main window
+    // shown/drawn, but Launcher's AllApps3D RSSurfaceView
+    // (layer 21010, fmt opaque, 480x762) shown above them.
+    // Guest log: RenderScript initEGL "couldn't find an
+    // EGLConfig matching the screen format", GL ES-CM 1.0
+    // PixelFlinger, ProgramFragment setupGL2 GL errors --
+    // RS drawer needs GL2 shaders, software GL cannot draw
+    // it, surface stays opaque black over workspace/icons.
+    // SENSES/AE guests get host GL2 so RS renders there; we
+    // have software fb only. Fix shape: point Launcher2's
+    // res/layout/all_apps.xml include from all_apps_3d
+    // (0x7f030003) to the shipped all_apps_2d (0x7f030002,
+    // AllApps2D grid, no RS surface). Two bytes in that one
+    // zip entry (string pool name + typed reference id);
+    // manifest untouched, and GB PackageParser only verifies
+    // the manifest entry for PARSE_IS_SYSTEM packages, so
+    // system-app cert collection is unaffected. Idempotent;
+    // reimport restores stock apk.
+    private void ensureLauncherAllApps2D() {
+        File apk = new File(guestRoot(),
+            "system/app/Launcher2.apk");
+        if (!apk.isFile()) {
+            append("taming: no Launcher2.apk, AllApps left\n");
+            return;
+        }
+        File tmp = new File(guestRoot(),
+            "system/app/Launcher2.apk.tmp");
+        try {
+            ZipInputStream in = new ZipInputStream(
+                new FileInputStream(apk));
+            ZipOutputStream out = new ZipOutputStream(
+                new FileOutputStream(tmp));
+            ZipEntry e;
+            boolean patched = false, already = false;
+            byte[] buf = new byte[8192];
+            while ((e = in.getNextEntry()) != null) {
+                java.io.ByteArrayOutputStream bos =
+                    new java.io.ByteArrayOutputStream();
+                int r;
+                while ((r = in.read(buf)) > 0)
+                    bos.write(buf, 0, r);
+                byte[] data = bos.toByteArray();
+                if (e.getName().equals(
+                        "res/layout/all_apps.xml")) {
+                    String s = new String(data,
+                        StandardCharsets.ISO_8859_1);
+                    int si = s.indexOf(
+                        "@layout/all_apps_3d");
+                    int ii = indexOfId(data, 3);
+                    if (si >= 0 && ii >= 0) {
+                        data[si + 17] = (byte) '2';
+                        data[ii] = 2;
+                        patched = true;
+                    } else if (s.contains(
+                            "@layout/all_apps_2d")) {
+                        already = true;
+                    }
+                }
+                ZipEntry ne = new ZipEntry(e.getName());
+                if (e.getMethod() == ZipEntry.STORED) {
+                    ne.setMethod(ZipEntry.STORED);
+                    ne.setSize(data.length);
+                    java.util.zip.CRC32 crc =
+                        new java.util.zip.CRC32();
+                    crc.update(data);
+                    ne.setCrc(crc.getValue());
+                }
+                out.putNextEntry(ne);
+                out.write(data);
+                out.closeEntry();
+            }
+            in.close();
+            out.close();
+            if (patched && tmp.renameTo(apk))
+                append("taming: Launcher2 AllApps3D -> "
+                    + "AllApps2D (RS drawer needs GL2, "
+                    + "software GL leaves opaque black "
+                    + "SurfaceView over desktop)\n");
+            else {
+                tmp.delete();
+                append("taming: Launcher2 AllApps "
+                    + (already ? "already 2D\n"
+                        : "patch not applied\n"));
+            }
+        } catch (Exception ex) {
+            tmp.delete();
+            append("[taming Launcher2 AllApps2D failed: "
+                + ex + "]\n");
+        }
+    }
+    private static int indexOfId(byte[] d, int low) {
+        for (int i = 0; i + 3 < d.length; i++)
+            if (d[i] == low && d[i + 1] == 0
+                    && d[i + 2] == 3 && d[i + 3] == 0x7f)
+                return i;
+        return -1;
+    }
     private void ensureNoBluetoothFeature() {
         File f = new File(guestRoot(),
             "system/etc/permissions/handheld_core_hardware.xml");
@@ -1756,6 +1859,7 @@ public class MainActivity extends Activity {
             ensureFreshGuestData();
             ensureStaticWallpaper();
             ensureUnparkStormApps();
+            ensureLauncherAllApps2D();
             ensureNoBluetoothFeature();
             // Stale ANR traces from a previous boot would be
             // misread as this boot's evidence; clear them.
