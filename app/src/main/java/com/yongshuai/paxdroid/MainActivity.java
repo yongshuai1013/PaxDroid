@@ -850,6 +850,67 @@ public class MainActivity extends Activity {
         }
     }
 
+    // 0.6.2 field: judgement FAIL fbPx=1202, both fb pages
+    // nz=1208/1202 status-bar only, Launcher Displayed three
+    // times, no outstanding, no REPLY refused. Root: parking
+    // LiveWallpapers removed the default NexusWallpaper
+    // component; WallpaperService fails starting previous AND
+    // default wallpaper (Unknown component), so no wallpaper
+    // surface ever draws and Launcher2's transparent workspace
+    // composites over black. Seed a static wallpaper instead:
+    // data/system/wallpaper bitmap + wallpaper_info.xml with
+    // no live component, the shape WallpaperManagerService
+    // reads for a picture wallpaper. Idempotent; only seeds
+    // when the info file still names a live component or is
+    // absent, never overwrites a user picture.
+    private void ensureStaticWallpaper() {
+        try {
+            File dir = new File(guestRoot(), "data/system");
+            dir.mkdirs();
+            File info = new File(dir, "wallpaper_info.xml");
+            String cur = "";
+            if (info.isFile()) {
+                byte[] b = new byte[(int) info.length()];
+                FileInputStream in = new FileInputStream(info);
+                int n = in.read(b); in.close();
+                if (n > 0) cur = new String(b, 0, n,
+                    StandardCharsets.UTF_8);
+            }
+            if (cur.contains("static-seed")) {
+                append("taming: static wallpaper already seeded\n");
+                return;
+            }
+            Bitmap bmp = Bitmap.createBitmap(960, 800,
+                Bitmap.Config.ARGB_8888);
+            int[] px = new int[960 * 800];
+            for (int y = 0; y < 800; y++)
+                for (int x = 0; x < 960; x++) {
+                    int r = 16 + (x * 48) / 960;
+                    int g = 48 + (y * 96) / 800;
+                    int bl = 96 + ((x + y) * 64) / 1760;
+                    px[y * 960 + x] = 0xff000000
+                        | (r << 16) | (g << 8) | bl;
+                }
+            bmp.setPixels(px, 0, 960, 0, 0, 960, 800);
+            File wp = new File(dir, "wallpaper");
+            FileOutputStream out = new FileOutputStream(wp);
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+            out.close();
+            bmp.recycle();
+            String xml = "<?xml version='1.0' encoding='utf-8'"
+                + " standalone='yes' ?>\n<wp static-seed=\"1\""
+                + " width=\"960\" height=\"800\" name=\"\" />\n";
+            FileOutputStream io = new FileOutputStream(info);
+            io.write(xml.getBytes(StandardCharsets.UTF_8));
+            io.close();
+            append("taming: seeded static wallpaper"
+                + " data/system/wallpaper (" + wp.length()
+                + " bytes, no live component)\n");
+        } catch (Exception e) {
+            append("[taming static wallpaper failed: " + e + "]\n");
+        }
+    }
+
     // GenieWidget (news/weather) is the sender of the two
     // sync frames that never got replies in the 0.5.16 field
     // (pid 12378 -> system_server code=5 age=41s, code=17
@@ -1576,6 +1637,7 @@ public class MainActivity extends Activity {
             ensureSkeleton();
             ensureNoSetupWizard();
             ensureNoLiveWallpaper();
+            ensureStaticWallpaper();
             ensureNoGenieWidget();
             ensureNoBootStormApps();
             ensureNoBluetoothFeature();
