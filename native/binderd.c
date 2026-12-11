@@ -96,8 +96,32 @@ typedef char assert_sb_death[sizeof(struct sb_death) == 16 ? 1 : -1];
 
 // ------------------------------------------------------------------ log
 
+static int g_verbose = -1;
+static unsigned long long g_txns, g_replies, g_async, g_refs;
 static void blog_(uint32_t pid, const char *fmt, ...)
 {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    printf("[%lld.%03ld pid=%u] ", (long long)ts.tv_sec,
+           ts.tv_nsec / 1000000L, pid);
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    putchar('\n');
+    fflush(stdout);
+}
+// Per-transaction lines flooded the host log (17162 of 19609
+// lines in the 0.5.6 field log) and froze the shell UI;
+// default is quiet with a 10s counter summary, verbose only
+// when BINDERD_VERBOSE=1.
+static void blog_v(uint32_t pid, const char *fmt, ...)
+{
+    if (g_verbose < 0) {
+        const char *e = getenv("BINDERD_VERBOSE");
+        g_verbose = (e && e[0] == '1') ? 1 : 0;
+    }
+    if (!g_verbose) return;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     printf("[%lld.%03ld pid=%u] ", (long long)ts.tv_sec,
@@ -447,8 +471,7 @@ static void async_submit(struct Node *node, struct Msg *m, uint32_t code)
     m->async_code = code;
     if (node->async_busy || node->async_q.head) {
         q_push(&node->async_q, m);
-        blog_(node->owner->pid,
-              "ASYNC queued code=%u (node busy, one-way serialized)",
+        blog_v(node->owner->pid, "ASYNC queued code=%u (node busy, one-way serialized)",
               code);
         return;
     }
@@ -464,7 +487,7 @@ static void async_release(struct Node *node, const char *why)
     node->async_busy = 0;
     node->async_since = 0;
     struct Msg *m = q_pop(&node->async_q);
-    blog_(node->owner->pid, "ASYNC release (%s) next=%s", why,
+    blog_v(node->owner->pid, "ASYNC release (%s) next=%s", why,
           m ? "yes" : "no");
     if (!m) return;
     if (node->owner->dead || node->dead) { msg_free(m); 
@@ -730,7 +753,8 @@ static void handle_txn(struct Conn *c, int is_reply,
         int has_iface = parcel_iface_name(data, t.data_size,
                                           iface, sizeof iface,
                                           name, sizeof name);
-        blog_(sender->pid,
+        g_txns++;
+        blog_v(sender->pid,
               "TRANSACT handle=%u code=%u flags=0x%x data_size=%llu "
               "objects=%llu iface=%s",
               t.handle, t.code, t.flags,
@@ -740,7 +764,7 @@ static void handle_txn(struct Conn *c, int is_reply,
             blog_(sender->pid, "ADD_SERVICE name=%s iface=%s",
                   name[0] ? name : "?", iface[0] ? iface : "?");
         else if (t.handle == 0 && (t.code == 1 || t.code == 2))
-            blog_(sender->pid, "%s name=%s iface=%s",
+            blog_v(sender->pid, "%s name=%s iface=%s",
                   t.code == 1 ? "GET_SERVICE" : "CHECK_SERVICE",
                   name[0] ? name : "?", iface[0] ? iface : "?");
         target = handle_lookup(sender, t.handle);
@@ -755,7 +779,8 @@ static void handle_txn(struct Conn *c, int is_reply,
             return;
         }
     } else {
-        blog_(sender->pid, "REPLY code=%u flags=0x%x data_size=%llu "
+        g_replies++;
+        blog_v(sender->pid, "REPLY code=%u flags=0x%x data_size=%llu "
               "objects=%llu", t.code, t.flags,
               (unsigned long long)t.data_size,
               (unsigned long long)noff);
@@ -829,8 +854,14 @@ static void handle_txn(struct Conn *c, int is_reply,
     free(out_fds);
     if (is_reply) {
         enqueue_directed(frame->from, m);
-        blog_(sender->pid, "REPLY delivered to pid=%u",
-              recipient->pid);
+        // Host SF gate watches for the first REPLY delivered;
+        // logging every reply was half the flood.
+        static int reply_logged;
+        if (!reply_logged) {
+            reply_logged = 1;
+            blog_(sender->pid, "REPLY delivered to pid=%u",
+                  recipient->pid);
+        }
         frame_free(frame);
     } else if (!(t.flags & TF_ONE_WAY)) {
         struct Frame *f = xcalloc(1, sizeof *f);
@@ -939,7 +970,7 @@ static void conn_teardown(struct Conn *c)
     if (c->fd >= 0) close(c->fd);
     struct Proc *p = c->proc;
     if (p) {
-        blog_(p->pid, "BYE conn closed pump=%d remaining=%d",
+        blog_v(p->pid, "BYE conn closed pump=%d remaining=%d",
               c->is_pump, p->nconn - 1);
         if (--p->nconn <= 0) proc_died(p);
     }
@@ -974,7 +1005,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
         c->proc->nconn++;
         c->is_pump = (h.first == 2);
         c->hello_done = 1;
-        blog_(h.pid, "HELLO uid=%u gid=%u first=%u%s", h.uid, h.gid,
+        blog_v(h.pid, "HELLO uid=%u gid=%u first=%u%s", h.uid, h.gid,
               h.first, c->is_pump ? " pump" : "");
         send_direct(c, SB_R_OK, NULL, 0);
         return;
@@ -1002,14 +1033,14 @@ static void handle_msg(struct Conn *c, uint16_t type,
         break;
     case SB_SET_MAX_THREADS:
         if (blen >= 4) memcpy(&p->max_threads, body, 4);
-        blog_(p->pid, "SET_MAX_THREADS %u", p->max_threads);
+        blog_v(p->pid, "SET_MAX_THREADS %u", p->max_threads);
         break;
     case SB_LOOPER: {
         uint32_t op = 0;
         if (blen >= 4) memcpy(&op, body, 4);
         if (op == 0 || op == 1) p->looper_count++;
         else if (op == 2 && p->looper_count > 0) p->looper_count--;
-        blog_(p->pid, "LOOPER op=%u count=%d", op, p->looper_count);
+        blog_v(p->pid, "LOOPER op=%u count=%d", op, p->looper_count);
         break;
     }
     case SB_TRANSACT:
@@ -1024,7 +1055,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
         memcpy(&r, body, sizeof r);
         if (r.op == SB_REF_RELEASE_BUF ||
             r.op == SB_REF_DECREFS_BUF) {
-            blog_(p->pid, "REF buf op=%u handle=%u (not forwarded)",
+            blog_v(p->pid, "REF buf op=%u handle=%u (not forwarded)",
                   r.op, r.handle);
             break;
         }
@@ -1039,7 +1070,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
         pc.op = r.op;
         pc.ptr = node->ptr;
         pc.cookie = node->cookie;
-        blog_(p->pid, "REF op=%u handle=%u -> owner pid=%u",
+        blog_v(p->pid, "REF op=%u handle=%u -> owner pid=%u",
               r.op, r.handle, node->owner->pid);
         enqueue_proc(node->owner,
                      msg_new(SB_R_REF, &pc, sizeof pc, NULL, 0));
@@ -1050,7 +1081,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
         struct sb_ptr_cookie pc;
         memset(&pc, 0, sizeof pc);
         if (blen >= sizeof pc) memcpy(&pc, body, sizeof pc);
-        blog_(p->pid, "%s op=%u ptr=0x%llx cookie=0x%llx",
+        blog_v(p->pid, "%s op=%u ptr=0x%llx cookie=0x%llx",
               type == SB_REF_DONE ? "REF_DONE" : "NODE_FREE", pc.op,
               (unsigned long long)pc.ptr,
               (unsigned long long)pc.cookie);
@@ -1061,10 +1092,10 @@ static void handle_msg(struct Conn *c, uint16_t type,
             c->async_gen == c->async_node->async_gen) {
             struct Node *node = c->async_node;
             c->async_node = NULL;
-            blog_(p->pid, "ASYNC_DONE");
+            blog_v(p->pid, "ASYNC_DONE");
             async_release(node, "done");
         } else {
-            blog_(p->pid, "ASYNC_DONE (stale/no slot, ignored)");
+            blog_v(p->pid, "ASYNC_DONE (stale/no slot, ignored)");
             c->async_node = NULL;
         }
         break;
@@ -1093,7 +1124,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
             reg->cookie = d.cookie;
             reg->next = g_deaths;
             g_deaths = reg;
-            blog_(p->pid, "DEATH request handle=%u cookie=0x%llx "
+            blog_v(p->pid, "DEATH request handle=%u cookie=0x%llx "
                   "owner pid=%u", d.handle,
                   (unsigned long long)d.cookie, node->owner->pid);
             if (node->dead || node->owner->dead) {
@@ -1117,7 +1148,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
                     dp = &reg->next;
                 }
             }
-            blog_(p->pid, "DEATH clear handle=%u cookie=0x%llx",
+            blog_v(p->pid, "DEATH clear handle=%u cookie=0x%llx",
                   d.handle, (unsigned long long)d.cookie);
             enqueue_directed(c, msg_new(SB_R_CLEAR_DEATH_DONE,
                                         &d.cookie, sizeof d.cookie,
@@ -1132,7 +1163,7 @@ static void handle_msg(struct Conn *c, uint16_t type,
         c->waiting = 0;
         break;
     case SB_BYE:
-        blog_(p->pid, "BYE pump=%d", c->is_pump);
+        blog_v(p->pid, "BYE pump=%d", c->is_pump);
         c->closing = 1;
         break;
     default:
@@ -1264,7 +1295,16 @@ int main(int argc, char **argv)
     fcntl(ls, F_SETFL, fl | O_NONBLOCK);
     blog_(0, "binderd ready socket=%s", path);
 
+    long long next_summary = 0;
     for (;;) {
+        struct timespec now_ts;
+        clock_gettime(CLOCK_MONOTONIC, &now_ts);
+        if (now_ts.tv_sec >= next_summary) {
+            next_summary = now_ts.tv_sec + 10;
+            if (g_txns || g_replies)
+                blog_(0, "binderd summary txns=%llu replies=%llu",
+                      g_txns, g_replies);
+        }
         int nconn = 0;
         for (struct Conn *c = g_conns; c; c = c->next) nconn++;
         struct pollfd *pf = xmalloc(sizeof *pf * (size_t)(nconn + 1));

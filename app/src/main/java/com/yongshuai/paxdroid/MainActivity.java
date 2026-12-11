@@ -411,7 +411,14 @@ public class MainActivity extends Activity {
             logRenderPending = false;
             if (logScroll != null
                     && logScroll.getVisibility() == View.VISIBLE) {
-                synchronized (log) { logView.setText(log.toString()); }
+                synchronized (log) {
+                    // Render only the tail: full-text setText of a
+                    // multi-MB log every 250ms starved buttons
+                    // again in the 0.5.6 field. File keeps all.
+                    int len = log.length();
+                    int from = Math.max(0, len - 60000);
+                    logView.setText(log.substring(from, len));
+                }
             }
         }
     };
@@ -626,6 +633,12 @@ public class MainActivity extends Activity {
         // (see ensureFramebuffer) and qemu guest_fb defaults.
         env.put("GUEST_FB_W", "480");
         env.put("GUEST_FB_H", "800");
+        // Two-page flip (guest_fb GUEST_FB_FLIP): single-page
+        // fb_post memcpy path never landed a frame in the
+        // backing file (fbPx=0 through services=53, 0.5.6);
+        // SENSES display bridge shape is flip + page file.
+        env.put("GUEST_FB_FLIP",
+            new File(getFilesDir(), "fb-flip").getAbsolutePath());
         return env;
     }
 
@@ -640,7 +653,7 @@ public class MainActivity extends Activity {
         File dir = new File(guestRoot(), "dev/graphics");
         dir.mkdirs();
         File fb = new File(dir, "fb0");
-        long want = 480L * 800L * 2L;
+        long want = 480L * 800L * 2L * 2L;
         if (!fb.exists() || fb.length() != want) {
             java.io.RandomAccessFile raf =
                 new java.io.RandomAccessFile(fb, "rw");
@@ -678,7 +691,8 @@ public class MainActivity extends Activity {
             "sys/class/power_supply/battery",
             "sys/class/power_supply/ac",
             "sys/class/power_supply/usb", "dev", "dev/input",
-            "sys/class/net", "sys/class/net/lo"};
+            "sys/class/net", "sys/class/net/lo",
+            "sys/class/backlight/s5p_bl"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
         // Stock init.rc symlinks /system/etc -> /etc; without
@@ -762,6 +776,26 @@ public class MainActivity extends Activity {
     // BluetoothService when FEATURE_BLUETOOTH is declared, so
     // drop that one feature line from the handheld permissions
     // file (idempotent, logged, rest of file untouched).
+    // Nexus live wallpaper (com.android.wallpaper) spins in a
+    // RenderScript GL error loop on software GL (0x500 x~100k,
+    // 0.5.6 field), hogging CPU until Watchdog kills
+    // system_server at t~95s. Park it like SetupWizard;
+    // Launcher falls back to a static wallpaper.
+    private void ensureNoLiveWallpaper() {
+        String[] lw = {"LiveWallpapers.apk", "LiveWallpapers.odex"};
+        for (int i = 0; i < lw.length; i++) {
+            File f = new File(guestRoot(), "system/app/" + lw[i]);
+            File parked = new File(guestRoot(),
+                "system/app/" + lw[i] + ".parked");
+            if (f.isFile() && f.renameTo(parked))
+                append("taming: parked system/app/" + lw[i]
+                    + " (RenderScript GL loop)\n");
+            else if (parked.isFile())
+                append("taming: system/app/" + lw[i]
+                    + " already parked\n");
+        }
+    }
+
     private void ensureNoBluetoothFeature() {
         File f = new File(guestRoot(),
             "system/etc/permissions/handheld_core_hardware.xml");
@@ -841,6 +875,7 @@ public class MainActivity extends Activity {
             {"sys/class/leds/green/brightness", "0\n"},
             {"sys/class/leds/blue/brightness", "0\n"},
             {"sys/class/leds/lcd-backlight/brightness", "255\n"},
+            {"sys/class/backlight/s5p_bl/brightness", "255\n"},
             {"sys/class/leds/button-backlight/brightness", "0\n"},
             {"sys/class/leds/keyboard-backlight/brightness", "0\n"},
             {"sys/class/leds/jogball-backlight/brightness", "0\n"},
@@ -1157,7 +1192,7 @@ public class MainActivity extends Activity {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 File fb = new File(guestRoot(), "dev/graphics/fb0");
-                byte[] buf = new byte[480 * 800 * 2];
+                byte[] buf = new byte[480 * 800 * 2 * 2];
                 while (propRunning) {
                     try {
                         Thread.sleep(700);
@@ -1172,16 +1207,37 @@ public class MainActivity extends Activity {
                         }
                         in.close();
                         if (got < buf.length) continue;
+                        // Flip file: {magic,page,count,pages} LE;
+                        // fall back to whichever page has pixels.
+                        int page = 0;
+                        try {
+                            FileInputStream ff = new FileInputStream(
+                                new File(getFilesDir(), "fb-flip"));
+                            byte[] w = new byte[16];
+                            if (ff.read(w) == 16)
+                                page = w[4] & 1;
+                            ff.close();
+                        } catch (Exception ignored) {}
+                        int off = page * 480 * 800 * 2;
                         int[] px = new int[480 * 800];
                         long nz = 0;
                         for (int i = 0; i < px.length; i++) {
-                            int v = (buf[i * 2] & 0xff)
-                                | ((buf[i * 2 + 1] & 0xff) << 8);
+                            int v = (buf[off + i * 2] & 0xff)
+                                | ((buf[off + i * 2 + 1] & 0xff) << 8);
                             if (v != 0) nz++;
                             int r = ((v >> 11) & 0x1f) << 3;
                             int g = ((v >> 5) & 0x3f) << 2;
                             int b = (v & 0x1f) << 3;
                             px[i] = 0xff000000 | (r << 16) | (g << 8) | b;
+                        }
+                        if (nz == 0) {
+                            int o2 = (1 - page) * 480 * 800 * 2;
+                            long nz2 = 0;
+                            for (int i = 0; i < 480 * 800; i++)
+                                if (buf[o2 + i * 2] != 0
+                                        || buf[o2 + i * 2 + 1] != 0)
+                                    nz2++;
+                            nz = nz2;
                         }
                         if (nz != fbNonZeroPx) fbFrames++;
                         fbNonZeroPx = nz;
@@ -1234,6 +1290,7 @@ public class MainActivity extends Activity {
             setLamp(0xFFF9A825, "starting");
             ensureSkeleton();
             ensureNoSetupWizard();
+            ensureNoLiveWallpaper();
             ensureNoBluetoothFeature();
             ensureSysFiles();
             ensureGuestLogFiles();
