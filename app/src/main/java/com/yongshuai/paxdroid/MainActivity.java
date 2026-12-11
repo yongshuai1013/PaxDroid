@@ -876,7 +876,8 @@ public class MainActivity extends Activity {
                 if (n > 0) cur = new String(b, 0, n,
                     StandardCharsets.UTF_8);
             }
-            if (cur.contains("ImageWallpaper")) {
+            if (cur.contains("component=\"android/com.android.internal"
+                    + ".service.wallpaper.ImageWallpaper\"")) {
                 append("taming: static wallpaper already seeded\n");
                 return;
             }
@@ -897,18 +898,22 @@ public class MainActivity extends Activity {
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
             out.close();
             bmp.recycle();
-            // 0.6.3 field: seed written but WallpaperService
-            // still failed previous AND default on Nexus -
-            // GB loadSettings defaults a missing component
-            // to NexusWallpaper. Name the static renderer
-            // explicitly: mImageWallpaperComponent in
-            // services.odex is com.android.systemui +
-            // com.android.internal.service.wallpaper.
-            // ImageWallpaper (debugfs/strings-verified).
+            // 0.6.4 field: seed named com.android.systemui/
+            // ...ImageWallpaper and WallpaperService failed
+            // previous on Unknown component for exactly that
+            // (log line 584), then default on Nexus. The
+            // service is declared in framework-res.apk
+            // (package "android", manifest strings-verified
+            // in soju system.raw), not SystemUI.apk (no
+            // Wallpaper string at all). Correct component
+            // is android/com.android.internal.service.
+            // wallpaper.ImageWallpaper. Idempotent check
+            // above matches the full component so the wrong
+            // 0.6.4 seed on device is rewritten.
             String xml = "<?xml version='1.0' encoding='utf-8'"
                 + " standalone='yes' ?>\n<wp static-seed=\"2\""
                 + " width=\"960\" height=\"800\" name=\"\""
-                + " component=\"com.android.systemui/"
+                + " component=\"android/"
                 + "com.android.internal.service.wallpaper."
                 + "ImageWallpaper\" />\n";
             FileOutputStream io = new FileOutputStream(info);
