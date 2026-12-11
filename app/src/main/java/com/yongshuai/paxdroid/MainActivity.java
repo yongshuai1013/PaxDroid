@@ -973,6 +973,38 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // 0.6.6 field: judgement never reached, monitor t=110s
+    // fbPx=1297 status-bar only, txns froze 2300 (guest idle,
+    // no outstanding/ANR - binder refactor holds). Full
+    // wallpaper frames drew transiently (nz1=267201 flips=15,
+    // nz0=367065 flips=20, nz1=286831 flips=33) then both
+    // pages fell back to status-bar only: Launcher window
+    // composites black over the wallpaper. LauncherProvider
+    // onCreate loadFavorites still hits search-widget bind
+    // NPE (bindAppWidgetId) because GoogleQuickSearchBox,
+    // the search widget provider, is parked in the storm
+    // batch, and the widget row is then deleted as not
+    // installed - workspace rebuild aborts around it.
+    // Unpark GoogleQuickSearchBox only (it was batch-parked,
+    // never individually proven a storm sender; binder model
+    // has since been rebuilt). Reversible.
+    private void ensureSearchWidgetProvider() {
+        String[] exts = {".apk", ".odex"};
+        for (int i = 0; i < exts.length; i++) {
+            String name = "GoogleQuickSearchBox" + exts[i];
+            File parked = new File(guestRoot(),
+                "system/app/" + name + ".parked");
+            File f = new File(guestRoot(), "system/app/" + name);
+            if (parked.isFile() && parked.renameTo(f))
+                append("taming: unparked system/app/" + name
+                    + " (search widget provider)\n");
+            else if (f.isFile())
+                append("taming: system/app/" + name
+                    + " present (search widget provider)\n");
+        }
+    }
+
     // BOOT_COMPLETED storm: the Google network apps all wake
     // at boot-complete and pile sync frames onto system_server
     // (0.5.17 field: judgement PASS fbPx=51999, then txns
@@ -988,7 +1020,7 @@ public class MainActivity extends Activity {
     private void ensureNoBootStormApps() {
         String[] apps = {"YouTube", "googlevoice", "Talk2",
             "Maps", "GooglePartnerSetup",
-            "GoogleQuickSearchBox", "Vending", "Gmail",
+            "Vending", "Gmail",
             "GoogleServicesFramework", "OneTimeInitializer",
             "GoogleCalendarSyncAdapter",
             "GoogleContactsSyncAdapter",
@@ -1677,6 +1709,7 @@ public class MainActivity extends Activity {
             ensureStaticWallpaper();
             ensureFreshLauncherDb();
             ensureNoGenieWidget();
+            ensureSearchWidgetProvider();
             ensureNoBootStormApps();
             ensureNoBluetoothFeature();
             // Stale ANR traces from a previous boot would be
@@ -1831,6 +1864,7 @@ public class MainActivity extends Activity {
             // progress line every 10s. No zygote restart masking:
             // if zygote dies, the field is judged failed as-is.
             boolean pass = false;
+            boolean dumpsysDone = false;
             int recoveryAttempts = 0;
             int lastRecoveryT = -100;
             for (int t = 0; t < 120; t += 5) {
@@ -1847,6 +1881,19 @@ public class MainActivity extends Activity {
                 if (sawBootCompleted && fbNonZeroPx > 10000) {
                     pass = true;
                     break;
+                }
+
+                if (!dumpsysDone && sawBootCompleted
+                        && fbNonZeroPx <= 10000 && t + 5 >= 35) {
+                    dumpsysDone = true;
+                    try {
+                        spawnGuest("dumpsys-window",
+                            "/system/bin/dumpsys",
+                            new String[]{"window", "windows"},
+                            1000, 1000, null);
+                    } catch (Exception e) {
+                        append("[dumpsys failed: " + e + "]\n");
+                    }
                 }
                 // Desktop recovery (0.5.15 field): boot completed,
                 // services=53, Launcher Displayed, yet fb stayed
