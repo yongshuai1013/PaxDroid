@@ -35,8 +35,12 @@ javac -source 8 -target 8 -bootclasspath "${PLATFORM}android.jar" \
 "$BT/d8" --min-api 9 --lib "${PLATFORM}android.jar" \
   --output "$WORK/guest-dex" \
   $(find "$WORK/guest-classes" -name '*.class')
-cp "$WORK/guest-dex/classes.dex" \
-  "$WORK/stage/assets/provisioned.dex"
+# GB dalvik PathClassLoader only opens zip containers
+# (0.7.8 field: bare dex -> "is not zip", ClassNotFound).
+# Wrap classes.dex in a jar.
+(cd "$WORK/guest-dex" && zip -q -X provisioned.jar classes.dex)
+cp "$WORK/guest-dex/provisioned.jar" \
+  "$WORK/stage/assets/provisioned.jar"
 cp "$OUT/qemu-arm" "$WORK/stage/lib/arm64-v8a/libqemu.so"
 cp "$OUT/binderd" "$WORK/stage/lib/arm64-v8a/libbinderd.so"
 cp "$OUT/launcher" "$WORK/stage/lib/arm64-v8a/liblauncher.so"

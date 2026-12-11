@@ -342,9 +342,9 @@ public class MainActivity extends Activity {
                     File tmp = new File(guestRoot(),
                         "data/local/tmp");
                     tmp.mkdirs();
-                    File dex = new File(tmp, "provisioned.dex");
+                    File dex = new File(tmp, "provisioned.jar");
                     java.io.InputStream in = getAssets()
-                        .open("provisioned.dex");
+                        .open("provisioned.jar");
                     java.io.FileOutputStream out =
                         new java.io.FileOutputStream(dex);
                     byte[] buf = new byte[8192];
@@ -361,7 +361,7 @@ public class MainActivity extends Activity {
                         1000, 1000, null,
                         java.util.Collections.singletonMap(
                             "CLASSPATH",
-                            "/data/local/tmp/provisioned.dex"));
+                            "/data/local/tmp/provisioned.jar"));
                     append("taming: provisioned helper spawned"
                         + " (provider write, observer fires)\n");
                 } catch (Exception e) {
@@ -1017,7 +1017,9 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 try {
                     append(label + " exited rc=" + p.waitFor() + "\n");
-                    if (guestGreen) setLamp(0xFFD32F2F,
+                    if (guestGreen
+                            && !"provisioned".equals(label))
+                        setLamp(0xFFD32F2F,
                         label + " exited");
                 } catch (Exception ignored) {}
                 saveLog();
