@@ -20,10 +20,16 @@
 //     執行緒可領，無 waiting 時排隊並通知 pump。
 // HELLO / SET_CTX_MGR 的回覆 shim 直接讀（不經 SB_WAIT），故直送。
 //
-// 已知簡化（段 1 範圍外，見檔尾註）：無 refcount 計帳、
-// handle 不回收。async one-way 逐 node 序列化已實作（第十五
-// 輪，見 Node.async_* 與 async_release）；BR_SPAWN_LOOPER 第
-// 二十一輪補上（見 maybe_spawn）。
+// 模型（0.6.0 重構，照 AEmulator binderd 的驅動模型，GPL-3.0）：
+// sb_ 協定本來就是每客體執行緒一條連線，缺的是 daemon 內的
+// per-thread transaction stack。同步交易同時掛在送出連線 stack
+// （from_parent）與服務連線 stack（to_parent）；BC_REPLY 只能回
+// 自己 stack 頂那筆，reply 天生知道回給誰，不再靠 ID/啟發式猜。
+// generic 工作只給 stack 空的 waiting 執行緒（ready thread）；
+// 巢狀呼叫（服務中反呼原 process）直接投給原呼叫執行緒。
+// one-way 逐 node has_async 序列化；SPAWN looper 記賬
+// requested/started（REGISTER_LOOPER 才扣賬）。
+// 已知簡化（見檔尾註）：無 refcount 計帳、handle 不回收。
 
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE 1
@@ -180,7 +186,7 @@ struct Proc {
     int dead;
     int nconn;
     uint32_t max_threads;
-    int looper_count;
+    int started_threads;  // 已 REGISTER_LOOPER 的 looper 數
     int ever_looper;        // 曾 SB_LOOPER（libbinder 程序才 spawn）
     int requested_threads;  // 已要求 spawn、尚未註冊的 looper 數
     struct Queue q;                 // generic 工作
@@ -208,6 +214,8 @@ struct Conn {
     int in_nfds;
     struct Queue dq;                // directed 佇列
     struct Queue out;               // 已交付、待送出
+    struct Frame *stack;            // per-thread transaction stack 頂
+    int looper;                     // 1=register 2=enter 4=exit
     struct Node *async_node;        // 本連線領走的 one-way node 槽
     uint32_t async_gen;             // 槽內 generation（DONE 對版用）
     struct Conn *next;
@@ -220,10 +228,11 @@ struct Frame {                      // 同步交易：reply 要回原送出連�
     struct Conn *delivered;         // 實際領走的連線（排隊中 NULL）
     struct Msg *msg;                // 排隊中的交易訊息（領走後仍指）
     uint32_t code;
-    uint32_t id;                    // 交易 ID（sb_txn.pad 帶）
-    int nested;                     // 領走時該連線正等自己送出的回覆
+    uint32_t id;                    // 交易 ID（sb_txn.pad 帶，診斷用）
     long since;                     // 建立時刻（monotonic 秒，診斷用）
-    struct Frame *next;
+    struct Frame *from_parent;      // 送出連線 stack 鏈
+    struct Frame *to_parent;        // 服務連線 stack 鏈
+    struct Frame *next;             // g_frames 全域診斷鏈
 };
 
 struct DeathReg {
@@ -316,6 +325,29 @@ static void q_clear(struct Queue *q)
 {
     struct Msg *m;
     while ((m = q_pop(q)) != NULL) msg_free(m);
+}
+
+// ------------------------------------------------- per-thread stack
+// 交易同時掛兩條 stack：送出連線（等回覆）與服務連線（交付後）。
+// 任一端先離開都可從 stack 中段摘除（巢狀呼叫時不在頂）。
+
+static struct Frame **stack_link(struct Conn *c, struct Frame *f)
+{
+    return f->delivered == c ? &f->to_parent : &f->from_parent;
+}
+static void stack_remove(struct Conn *c, struct Frame *f)
+{
+    if (!c) return;
+    for (struct Frame **pp = &c->stack; *pp; pp = stack_link(c, *pp))
+        if (*pp == f) { *pp = *stack_link(c, f); return; }
+}
+static void frame_unlink(struct Frame *f)
+{
+    stack_remove(f->from, f);
+    stack_remove(f->delivered, f);
+    struct Frame **pp = &g_frames;
+    while (*pp && *pp != f) pp = &(*pp)->next;
+    if (*pp) *pp = f->next;
 }
 
 // -------------------------------------------------------------- 送出面
@@ -414,27 +446,23 @@ static void send_direct(struct Conn *c, uint16_t type,
 
 // -------------------------------------------------------------- 投遞面
 
+static void maybe_spawn(struct Proc *p);
+
 // SB_WAIT 領一則：directed 優先，其次 generic。領到回 1。
+// generic 只給 ready thread（stack 空）：正等回覆或服務中的執行緒
+// 只領 directed（自己的 reply / 巢狀來電），不被新工作插隊——
+// 真驅動 deliverable 同形。SPAWN 例外：waitForResponse 也認它。
 static int conn_deliver_one(struct Conn *c)
 {
     struct Msg *m = q_pop(&c->dq);
-    if (!m && c->proc) m = q_pop(&c->proc->q);
+    if (!m && c->proc && c->proc->q.head &&
+        (!c->stack || c->proc->q.head->type == SB_R_SPAWN))
+        m = q_pop(&c->proc->q);
     if (!m) return 0;
-    // 排隊交易領走時記下連線：reply 靠它對回原交易。漏記時
-    // reply 只能猜最新 frame，多筆同步交易並行就送錯等待者
-    // （0.5.4 場 Parcel 介面錯配 IActivityManager/ISurfaceComposer）。
     if (m->frame) {
         m->frame->delivered = c;
-        // 該連線若正等自己送出的同步回覆，這筆是巢狀來電，
-        // 客體會先回它（LIFO）；否則同連線多筆排隊是依序
-        // 處理、依序回覆（FIFO）。0.5.9 第三場：reply 猜最新
-        // frame 把 IPhoneSubInfo 回覆串給 ISurfaceComposerClient
-        // 等待者，ThrottleService SecurityException 殺 SS。
-        for (struct Frame *f = g_frames; f; f = f->next)
-            if (f->from == c && f != m->frame) {
-                m->frame->nested = 1;
-                break;
-            }
+        m->frame->to_parent = c->stack;
+        c->stack = m->frame;
     }
     if (m->async_node) {
         c->async_node = m->async_node;
@@ -443,6 +471,9 @@ static int conn_deliver_one(struct Conn *c)
     }
     q_push(&c->out, m);
     conn_flush(c);
+    // AE deliver() 形狀：工作交付給 looper 且無 ready thread 時
+    // 要求再開一條（requested 未清不重發，started 上限 max）。
+    if (m->type == SB_R_TRANSACTION && c->proc) maybe_spawn(c->proc);
     return 1;
 }
 
@@ -466,16 +497,19 @@ static void pump_notify(struct Proc *p)
     }
 }
 
-static void maybe_spawn(struct Proc *p);
-
 // generic 工作投遞：回實際領走的連線（排隊中回 NULL）。
 static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
 {
     if (!p || p->dead) { msg_free(m); return NULL; }
     for (struct Conn *c = g_conns; c; c = c->next) {
         if (c->proc == p && !c->is_pump && !c->closing &&
-            c->waiting && !c->dq.head) {
+            c->waiting && !c->dq.head && !c->stack) {
             c->waiting = 0;
+            if (m->frame) {
+                m->frame->delivered = c;
+                m->frame->to_parent = c->stack;
+                c->stack = m->frame;
+            }
             if (m->async_node) {
                 c->async_node = m->async_node;
                 c->async_gen = m->async_gen;
@@ -483,13 +517,13 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
             }
             q_push(&c->out, m);
             conn_flush(c);
+            if (m->type == SB_R_TRANSACTION) maybe_spawn(p);
             return c;
         }
     }
     int was_empty = p->q.head == NULL;
     q_push(&p->q, m);
     if (was_empty) pump_notify(p);  // 佇列空->有工作才通知，避免灌爆
-    maybe_spawn(p);
     return NULL;
 }
 
@@ -508,18 +542,21 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
 // executeCommand 都認 BR_SPAWN_LOOPER）。
 static void maybe_spawn(struct Proc *p)
 {
-    if (!p->ever_looper || p->dead || !p->q.head) return;
+    if (!p->ever_looper || p->dead) return;
     if (g_ctx_node && g_ctx_node->owner == p) return;  // ctx mgr 自寫解析器不認 SPAWN（0.5.14 場它也送 SB_LOOPER，ever_looper 擋不住，收到 SPAWN 即退出 rc=0）
-    if (p->q.head->type == SB_R_SPAWN) return;  // 已有未領的請求
+    if (p->requested_threads > 0) return;       // 已有未註冊的請求
     for (struct Conn *c = g_conns; c; c = c->next)
-        if (c->proc == p && !c->is_pump && !c->closing && c->waiting)
-            return;                             // 有人等工作，不必開
+        if (c->proc == p && !c->is_pump && !c->closing && c->waiting &&
+            !c->dq.head && !c->stack)
+            return;                             // 有 ready thread，不必開
     uint32_t max = p->max_threads ? p->max_threads : 15;
-    if (p->looper_count + p->requested_threads >= (int)max) return;
+    if (p->started_threads >= (int)max) return;
     p->requested_threads++;
     q_push_head(&p->q, msg_new(SB_R_SPAWN, NULL, 0, NULL, 0));
-    blog_(p->pid, "SPAWN_LOOPER requested looper=%d requested=%d max=%u",
-          p->looper_count, p->requested_threads, max);
+    // sb_ 一次領一則：SPAWN 排在工作前面，領到的執行緒先開新
+    // looper 再回來領工作（真驅動同批 BR_SPAWN_LOOPER 在前）。
+    blog_(p->pid, "SPAWN_LOOPER requested started=%d requested=%d max=%u",
+          p->started_threads, p->requested_threads, max);
     pump_notify(p);
 }
 
@@ -761,6 +798,7 @@ static int translate(struct Conn *sender_conn, struct Proc *sender,
 
 static void frame_free(struct Frame *f)
 {
+    frame_unlink(f);
     if (f->msg) f->msg->frame = NULL;
     free(f);
 }
@@ -843,43 +881,20 @@ static void handle_txn(struct Conn *c, int is_reply,
               "objects=%llu", t.code, t.flags,
               (unsigned long long)t.data_size,
               (unsigned long long)noff);
-        // 找同步 frame：同連線候選中，巢狀來電先回（最新
-        // nested），其餘依序處理依序回（最舊候選，串列
-        // head=最新故取最後一個符合者）。無同連線候選才
-        // 退回最新一筆 to_proc 符合者。
-        struct Frame **best = NULL, **oldest = NULL;
-        struct Frame **fallback = NULL, **pp;
-        // 精確對回：shim 在 BC_REPLY 以 sb_txn.pad 帶回它領走
-        // 同步交易時記下的 ID（0.5.12 場 reply 猜測串線：
-        // StatusBar InputChannel fd 讀不到、phone 服務未註冊、
-        // binder 交易凍結 299、Watchdog 殺 system_server）。
-        // ID 對上就用它，猜測只作舊 shim 後備。
-        if (t.pad) {
-            for (pp = &g_frames; *pp; pp = &(*pp)->next)
-                if ((*pp)->id == t.pad && (*pp)->to_proc == sender) {
-                    best = pp; break;
-                }
-            if (!best)
-                blog_(sender->pid, "REPLY id=%u no frame, fallback",
-                      t.pad);
-        }
-        for (pp = &g_frames; !best && *pp; pp = &(*pp)->next) {
-            if ((*pp)->to_proc != sender) continue;
-            if ((*pp)->delivered == c) {
-                if ((*pp)->nested) { best = pp; break; }
-                oldest = pp;
-            } else if (!fallback) {
-                fallback = pp;
-            }
-        }
-        if (!best) best = oldest ? oldest : fallback;
-        if (!best) {
-            blog_(sender->pid, "REPLY without sync frame, dropped");
+        // reply 只能回自己 stack 頂正在服務的那筆（驅動原形）：
+        // 頂不是服務中的交易就拒絕，不碰別人的交易。pad ID 只作
+        // 對版診斷，不再參與對回。
+        if (!c->stack || c->stack->delivered != c) {
+            blog_(sender->pid,
+                  "REPLY refused: stack top is not a served call "
+                  "(id=%u), dropped", t.pad);
             enqueue_directed(c, msg_new(SB_R_ACK, NULL, 0, NULL, 0));
             return;
         }
-        frame = *best;
-        *best = frame->next;
+        frame = c->stack;
+        if (t.pad && t.pad != frame->id)
+            blog_(sender->pid, "REPLY id=%u != stack top id=%u",
+                  t.pad, frame->id);
         recipient = frame->from_proc;
         if (!frame->from || frame->from->closing ||
             recipient->dead) {
@@ -967,7 +982,23 @@ static void handle_txn(struct Conn *c, int is_reply,
         m->frame = f;
         f->next = g_frames;
         g_frames = f;
-        f->delivered = enqueue_proc(recipient, m);
+        f->from_parent = c->stack;
+        c->stack = f;
+        // 巢狀呼叫：我正服務原 process 的呼叫、現在反呼它——直接
+        // 投給原呼叫執行緒（它在等我的 reply，領得到巢狀來電），
+        // 不進 generic 佇列跟池子互等（驅動 target_thread 同形）。
+        struct Conn *target_conn = NULL;
+        for (struct Frame *x = f->from_parent; x;
+             x = stack_link(c, x) ? *stack_link(c, x) : NULL)
+            if (x->delivered == c && x->from &&
+                x->from_proc == recipient && !x->from->closing) {
+                target_conn = x->from;
+                break;
+            }
+        if (target_conn)
+            enqueue_directed(target_conn, m);
+        else
+            enqueue_proc(recipient, m);
     } else {
         async_submit(target, m, t.code);
     }
@@ -994,26 +1025,21 @@ static void proc_died(struct Proc *p)
         g_ctx_node = NULL;
     }
     // 同步交易：等它回覆者收 DEAD_REPLY；它送出的 frame 直接撤。
-    struct Frame **pp = &g_frames;
-    while (*pp) {
-        struct Frame *f = *pp;
-        if (f->to_proc == p) {
-            *pp = f->next;
-            if (f->from && !f->from->closing && !f->from_proc->dead) {
-                blog_(f->from_proc->pid,
-                      "DEAD_REPLY sync code=%u target pid=%u died",
-                      f->code, p->pid);
-                enqueue_directed(f->from,
-                                 msg_new(SB_R_DEAD_REPLY, NULL, 0,
-                                         NULL, 0));
-            }
-            frame_free(f);
-        } else if (f->from_proc == p) {
-            *pp = f->next;
-            frame_free(f);
-        } else {
-            pp = &f->next;
+    for (;;) {
+        struct Frame *f = NULL;
+        for (struct Frame *x = g_frames; x; x = x->next)
+            if (x->to_proc == p || x->from_proc == p) { f = x; break; }
+        if (!f) break;
+        if (f->to_proc == p && f->from && !f->from->closing &&
+            !f->from_proc->dead) {
+            blog_(f->from_proc->pid,
+                  "DEAD_REPLY sync code=%u target pid=%u died",
+                  f->code, p->pid);
+            enqueue_directed(f->from,
+                             msg_new(SB_R_DEAD_REPLY, NULL, 0,
+                                     NULL, 0));
         }
+        frame_free(f);
     }
     // 死亡通知：登記在死者 node 上者發 SB_R_DEAD_BINDER；
     // 死者自己登記的直接撤。
@@ -1047,9 +1073,29 @@ static void conn_teardown(struct Conn *c)
     struct Conn **pp = &g_conns;
     while (*pp && *pp != c) pp = &(*pp)->next;
     if (*pp) *pp = c->next;
-    for (struct Frame *f = g_frames; f; f = f->next) {
-        if (f->from == c) f->from = NULL;
-        if (f->delivered == c) f->delivered = NULL;
+    // 本連線 stack：服務中的交易呼叫者收 DEAD_REPLY；自己送出
+    // 等回覆的交易撤下 stack、reply 之後丟棄（from=NULL）。
+    while (c->stack) {
+        struct Frame *f = c->stack;
+        if (f->delivered == c) {
+            struct Conn *caller = f->from;
+            int caller_alive = caller && !caller->closing &&
+                               !f->from_proc->dead;
+            uint32_t code = f->code;
+            struct Proc *caller_proc = f->from_proc;
+            frame_free(f);
+            if (caller_alive) {
+                blog_(caller_proc->pid,
+                      "DEAD_REPLY sync code=%u serving thread died",
+                      code);
+                enqueue_directed(caller,
+                                 msg_new(SB_R_DEAD_REPLY, NULL, 0,
+                                         NULL, 0));
+            }
+        } else {
+            stack_remove(c, f);
+            if (f->from == c) f->from = NULL;
+        }
     }
     for (struct DeathReg *d = g_deaths; d; d = d->next)
         if (d->conn == c) d->conn = NULL;
@@ -1132,12 +1178,21 @@ static void handle_msg(struct Conn *c, uint16_t type,
     case SB_LOOPER: {
         uint32_t op = 0;
         if (blen >= 4) memcpy(&op, body, 4);
-        if (op == 0 || op == 1) {
-            p->looper_count++;
+        if (op == 0) {          // REGISTER：扣 SPAWN 賬、started++
+            if (!(c->looper & 1)) {
+                c->looper |= 1;
+                p->started_threads++;
+                if (p->requested_threads > 0) p->requested_threads--;
+            }
             p->ever_looper = 1;
-            if (p->requested_threads > 0) p->requested_threads--;
-        } else if (op == 2 && p->looper_count > 0) p->looper_count--;
-        blog_v(p->pid, "LOOPER op=%u count=%d", op, p->looper_count);
+        } else if (op == 1) {   // ENTER
+            c->looper |= 2;
+            p->ever_looper = 1;
+        } else if (op == 2) {   // EXIT
+            c->looper |= 4;
+        }
+        blog_v(p->pid, "LOOPER op=%u started=%d requested=%d",
+              op, p->started_threads, p->requested_threads);
         break;
     }
     case SB_TRANSACT:
@@ -1434,8 +1489,8 @@ int main(int argc, char **argv)
                     for (struct Msg *m = p->q.head; m; m = m->next)
                         qn++;
                     blog_(0, "binderd queued pid=%u msgs=%d "
-                          "looper=%d requested=%d max=%u",
-                          p->pid, qn, p->looper_count,
+                          "started=%d requested=%d max=%u",
+                          p->pid, qn, p->started_threads,
                           p->requested_threads, p->max_threads);
                 }
             }
@@ -1505,9 +1560,10 @@ int main(int argc, char **argv)
 // - 無 refcount 計帳：SB_REF 只轉發、SB_REF_DONE/NODE_FREE 只記 log，
 //   node/handle 永不回收（process/node 記錄常駐，pid 重用靠 dead 旗
 //   與新 Proc 區分）。客體物件壽命靠客體自己的強引用維持。
-// - BR_SPAWN_LOOPER 第二十一輪補上（maybe_spawn）：工作排隊且
-//   無 waiting 執行緒時要求客體開新 looper，上限 max_threads
-//   （未設 15），只發給曾註冊 looper 的 libbinder 程序。
+// - 0.6.0 模型重構（照 AE binderd）：per-thread stack reply 對回、
+//   ready-thread generic 投遞、巢狀呼叫直投原呼叫執行緒、
+//   SPAWN requested/started 記賬。ctx mgr 仍不發 SPAWN（自寫
+//   解析器不認，0.5.14 場實證）。
 // - async one-way 逐 node 序列化已實作（第十五輪）：SB_ASYNC_DONE
 //   放行下一筆，5 秒保險絲防 DONE 遺失永鎖。
 // - directed 訊息不觸發 pump 通知（領取者本來就會 SB_WAIT）；
