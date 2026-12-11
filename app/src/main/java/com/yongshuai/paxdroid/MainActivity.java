@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
                         : "no tree") + "\n"
                     + "state: " + state + "\n"
                     + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.4.3-stage2");
+                    + "stage: 0.4.4-stage2");
                 if (bottomStatus != null)
                     bottomStatus.setText("state: " + state
                         + " \u00b7 free memory, MB = " + freeMb);
@@ -286,10 +286,26 @@ public class MainActivity extends Activity {
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.HORIZONTAL);
         center.setGravity(android.view.Gravity.CENTER);
-        TextView title = new TextView(this);
-        title.setText("PaxDroid");
-        title.setTextSize(28);
-        title.setTextColor(0xFFD8D8D8);
+        // Central square key (feature-phone center-key shape,
+        // user-specified): plain black rounded square, no
+        // text, lamp at its right; tap toggles the panel.
+        // Sized/placed in the measured SENSES center zone.
+        Button title = new Button(this);
+        title.setText("");
+        title.setContentDescription("Menu: toggle panel");
+        android.graphics.drawable.GradientDrawable key =
+            new android.graphics.drawable.GradientDrawable();
+        key.setColor(0xFF1C1C1E);
+        key.setCornerRadius(8 * den);
+        key.setStroke(Math.max(1, (int) den), 0xFF48484A);
+        title.setBackground(key);
+        title.setMinWidth(0);
+        title.setMinimumWidth(0);
+        title.setMinHeight(0);
+        title.setMinimumHeight(0);
+        title.setPadding(0, 0, 0, 0);
+        title.setLayoutParams(new LinearLayout.LayoutParams(
+            (int) (64 * den), (int) (40 * den)));
         lampView = new View(this);
         int dot = (int) (12 * den);
         LinearLayout.LayoutParams lp =
@@ -316,12 +332,15 @@ public class MainActivity extends Activity {
         // Tap the center PaxDroid name/icon (lamp at its
         // right) to pop the menu panel up, SENSES shape.
         center.setClickable(true);
-        center.setOnClickListener(new View.OnClickListener() {
+        View.OnClickListener centerTap =
+            new View.OnClickListener() {
             @Override public void onClick(View v) {
                 panelView.setVisibility(panelView.getVisibility()
                     == View.VISIBLE ? View.GONE : View.VISIBLE);
             }
-        });
+        };
+        center.setOnClickListener(centerTap);
+        title.setOnClickListener(centerTap);
         fullBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 panelView.setVisibility(View.VISIBLE);
@@ -381,7 +400,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.3-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.4-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
