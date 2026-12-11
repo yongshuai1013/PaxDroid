@@ -780,11 +780,18 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
             }
         }
+        // 0.7.5 field: missing braces here made
+        // injectProvisionedPostBoot() run on the very
+        // first log line (pre-boot, lines 36/52 of field
+        // log) and the guard then blocked the real
+        // post-boot injection; UsbService still reported
+        // "Device not provisioned", keyguard suppressed.
         if (s.contains("dev.bootcomplete=1")
                 || s.contains("sys.boot_completed=1")
-                || s.contains("PowerManagerService: bootCompleted"))
+                || s.contains("PowerManagerService: bootCompleted")) {
             sawBootCompleted = true;
             injectProvisionedPostBoot();
+        }
         synchronized (log) { log.append(s); }
         scheduleLogRender();
     }
@@ -1337,7 +1344,10 @@ public class MainActivity extends Activity {
                 + "key 217 SEARCH WAKE_DROPPED\n"
                 + "key 114 VOLUME_DOWN WAKE\n"
                 + "key 115 VOLUME_UP WAKE\n"
-                + "key 116 POWER WAKE\n";
+                // WAKE_DROPPED: wake press must not be
+                // delivered as a second sleep toggle
+                // (0.7.5 wake flips stalled at 237).
+                + "key 116 POWER WAKE_DROPPED\n";
             if (f.isFile() && f.length() == kl.length()) {
                 append("taming: guest-touch.kl already seeded\n");
                 return;
