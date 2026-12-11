@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
         Button logs = new Button(this);
         logs.setText("Logs");
         Button download = new Button(this);
-        download.setText("Download log");
+        download.setText("Log file");
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         Button[] r1 = {start, stop, logs, download};
@@ -1017,6 +1017,11 @@ public class MainActivity extends Activity {
             {"dalvik.vm.heapgrowthlimit", "32m"},
             {"ro.com.android.dataroaming", "false"},
             {"ro.setupwizard.mode", "DISABLED"},
+            // 2.3 SystemServer registers a null BluetoothService
+            // when ro.kernel.qemu=1 (services.odex strings:
+            // "Registering null Bluetooth Service (emulator)");
+            // feature removal alone did not stop it (0.5.2 field).
+            {"ro.kernel.qemu", "1"},
         };
         for (int i = 0; i < kv.length; i++) props.set(kv[i][0], kv[i][1]);
     }
