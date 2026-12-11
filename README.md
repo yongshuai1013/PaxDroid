@@ -5,8 +5,13 @@ individual processes — there is no guest kernel. The translator is a
 modified QEMU (linux-user, `arm-linux-user` target), following the
 approach of the SENSES emulator by Istratii-tech.
 
-Status: stage 1. Stage 0 (translator spike, ARM32 busybox + hello on
-real hardware) passed. Stage 1 adds the firmware importer (stock
+Status: stage 2. Stage 0 (translator spike, ARM32 busybox + hello on
+real hardware) passed. Stage 1 (importer + property + binderd +
+servicemanager/SurfaceFlinger registration) passed on real hardware
+(0.2.3-stage1). Stage 2 extends orchestration to keystore, installd,
+netd, mediaserver and zygote -> system_server -> desktop, with a
+true-pixel framebuffer preview (fb0 backing file polled and shown
+as-is, no decoration). Stage 1 adds the firmware importer (stock
 Android 2.3 factory package, sparse+ext4 system image unpacked and
 adapted on device; see `docs/image-format.md`), a host property
 service (classic property_service socket + Gingerbread prop area
@@ -103,9 +108,9 @@ debug key: uninstall that once before installing 0.2.1-stage1.
 
 ## Status lamp
 
-Red = guest not running or failed, yellow = starting, green =
-guest boot criteria met. Stage 1 criteria: servicemanager and
-SurfaceFlinger alive plus binderd ADD_SERVICE (SurfaceFlinger)
-with its REPLY delivered. Later stages redefine green as the
-desktop standing stable. The lamp is bound to the real criteria
-and drops back to red if a guest process exits.
+A small dot right of the PaxDroid title. Red = guest not running
+or failed, yellow = starting, green = guest boot criteria met.
+Stage 2 criteria: boot_completed property seen, a nonzero
+framebuffer frame (fbPx > 10000), and zygote still alive. The
+lamp is bound to the real criteria and drops back to red if a
+guest process exits.

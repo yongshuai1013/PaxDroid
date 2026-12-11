@@ -1,5 +1,5 @@
 #!/bin/bash
-# Package the stage-1 APK without Gradle:
+# Package the stage-2 APK without Gradle:
 # javac -> d8 -> aapt2 link -> add dex/lib/assets -> zipalign ->
 # apksigner with the fixed project key (CI secrets; see README).
 # Expects out/qemu-arm, out/binderd, out/busybox-arm, out/hello-arm.
@@ -8,7 +8,7 @@ PROJ="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$PROJ/out"
 WORK="${WORK:-$PROJ/.build-apk}"
 mkdir -p "$WORK" "$OUT"
-for f in qemu-arm binderd busybox-arm hello-arm; do
+for f in qemu-arm binderd launcher busybox-arm hello-arm; do
   [ -f "$OUT/$f" ] || { echo "missing $OUT/$f"; exit 1; }
 done
 
@@ -28,6 +28,7 @@ javac -source 8 -target 8 -bootclasspath "${PLATFORM}android.jar" \
 cp "$WORK/dex/classes.dex" "$WORK/stage/classes.dex"
 cp "$OUT/qemu-arm" "$WORK/stage/lib/arm64-v8a/libqemu.so"
 cp "$OUT/binderd" "$WORK/stage/lib/arm64-v8a/libbinderd.so"
+cp "$OUT/launcher" "$WORK/stage/lib/arm64-v8a/liblauncher.so"
 cp "$OUT/busybox-arm" "$WORK/stage/assets/busybox-arm"
 cp "$OUT/hello-arm" "$WORK/stage/assets/hello-arm"
 
@@ -52,8 +53,8 @@ cd "$WORK"
   --ks-key-alias "$PAXDROID_KEY_ALIAS" \
   --v1-signing-enabled true --v2-signing-enabled true \
   --v3-signing-enabled true \
-  --out "$OUT/PaxDroid-stage1.apk" aligned.apk
-"$BT/apksigner" verify --verbose "$OUT/PaxDroid-stage1.apk" | head -5
-ls -l "$OUT/PaxDroid-stage1.apk"
-sha256sum "$OUT/PaxDroid-stage1.apk"
-unzip -l "$OUT/PaxDroid-stage1.apk"
+  --out "$OUT/PaxDroid-stage2.apk" aligned.apk
+"$BT/apksigner" verify --verbose "$OUT/PaxDroid-stage2.apk" | head -5
+ls -l "$OUT/PaxDroid-stage2.apk"
+sha256sum "$OUT/PaxDroid-stage2.apk"
+unzip -l "$OUT/PaxDroid-stage2.apk"

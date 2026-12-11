@@ -9,7 +9,9 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.Bundle;
 import android.view.View;
+import android.graphics.Bitmap;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -33,7 +35,12 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1;
     private TextView logView;
-    private TextView lampView;
+    private View lampView;
+    private ImageView fbView;
+    private volatile long fbNonZeroPx;
+    private volatile boolean sawBootCompleted;
+    private final java.util.Set<String> servicesSeen =
+        java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private volatile boolean sawAddService;
     private volatile boolean sawReply;
     private volatile boolean guestGreen;
@@ -53,24 +60,38 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        lampView = new TextView(this);
-        lampView.setText("\u25CF");
-        lampView.setTextSize(10);
-        lampView.setTextColor(0xFFD32F2F);
         TextView title = new TextView(this);
-        title.setText(" PaxDroid 0.2.3-stage1");
+        title.setText("PaxDroid");
         title.setTextSize(20);
-        titleRow.addView(lampView);
+        // Presence dot, Husk home avatar style: small filled
+        // circle with a light stroke, right of the title name.
+        lampView = new View(this);
+        int dot = (int) (12 * getResources().getDisplayMetrics().density);
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(dot, dot);
+        lp.leftMargin = dot / 2;
+        lp.gravity = android.view.Gravity.CENTER_VERTICAL;
+        lampView.setLayoutParams(lp);
+        setLampDrawable(0xFFD32F2F);
         titleRow.addView(title);
+        titleRow.addView(lampView);
+        TextView ver = new TextView(this);
+        ver.setText("0.3.0-stage2");
+        ver.setTextSize(12);
         root.addView(titleRow);
+        root.addView(ver);
         Button imp = new Button(this);
         imp.setText("Import firmware");
         Button start = new Button(this);
-        start.setText("Start stage 1 (servicemanager + SurfaceFlinger)");
+        start.setText("Start stage 2 (zygote -> desktop)");
         Button stop = new Button(this);
         stop.setText("Stop guest");
         Button copy = new Button(this);
         copy.setText("Copy log");
+        fbView = new ImageView(this);
+        fbView.setAdjustViewBounds(true);
+        fbView.setMinimumHeight(400);
+        root.addView(fbView);
         logView = new TextView(this);
         logView.setTextIsSelectable(true);
         logView.setTextSize(12);
@@ -93,7 +114,7 @@ public class MainActivity extends Activity {
         start.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new Thread(new Runnable() {
-                    @Override public void run() { startStage1(); }
+                    @Override public void run() { startStage2(); }
                 }).start();
             }
         });
@@ -110,11 +131,11 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.2.3-stage1 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.0-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
-              + "Tap Start stage 1.\n"
+              + "Tap Start stage 2.\n"
             : "no guest tree yet. Tap Import firmware and pick the "
               + "stock factory zip.\n");
     }
@@ -157,9 +178,20 @@ public class MainActivity extends Activity {
             + " (" + why + ")\n");
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                lampView.setTextColor(color);
+                setLampDrawable(color);
             }
         });
+    }
+
+    private void setLampDrawable(int color) {
+        android.graphics.drawable.GradientDrawable d =
+            new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setColor(color);
+        int stroke = Math.max(1,
+            (int) (1.5f * getResources().getDisplayMetrics().density));
+        d.setStroke(stroke, 0xFFFFFFFF);
+        lampView.setBackground(d);
     }
 
     private void append(final String s) {
@@ -167,6 +199,15 @@ public class MainActivity extends Activity {
             sawAddService = true;
         if (sawAddService && s.contains("REPLY delivered"))
             sawReply = true;
+        int ai = s.indexOf("ADD_SERVICE name=");
+        if (ai >= 0) {
+            String rest = s.substring(ai + 17).trim();
+            int sp = rest.indexOf(' ');
+            servicesSeen.add(sp > 0 ? rest.substring(0, sp) : rest);
+        }
+        if (s.contains("dev.bootcomplete=1")
+                || s.contains("sys.boot_completed=1"))
+            sawBootCompleted = true;
         synchronized (log) { log.append(s); }
         runOnUiThread(new Runnable() {
             @Override public void run() {
@@ -178,7 +219,7 @@ public class MainActivity extends Activity {
     private void saveLog() {
         try {
             FileOutputStream out = new FileOutputStream(
-                new File(getFilesDir(), "stage1-log.txt"));
+                new File(getFilesDir(), "stage2-log.txt"));
             synchronized (log) {
                 out.write(log.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -349,6 +390,15 @@ public class MainActivity extends Activity {
         env.put("GUEST_UID", Integer.toString(uid));
         env.put("GUEST_GID", Integer.toString(gid));
         env.put("TMPDIR", "/data/local/tmp");
+        env.put("BOOTCLASSPATH",
+            "/system/framework/core.jar:/system/framework/bouncycastle.jar:"
+            + "/system/framework/ext.jar:/system/framework/framework.jar:"
+            + "/system/framework/android.policy.jar:"
+            + "/system/framework/services.jar:"
+            + "/system/framework/core-junit.jar");
+        env.put("ANDROID_BOOTLOGO", "0");
+        env.put("ASEC_MOUNTPOINT", "/mnt/asec");
+        env.put("LOOP_MOUNTPOINT", "/mnt/obb");
         // Framebuffer geometry must match the fb0 backing file
         // (see ensureFramebuffer) and qemu guest_fb defaults.
         env.put("GUEST_FB_W", "480");
@@ -381,7 +431,173 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startStage1() {
+    // ---- stage 2 helpers ----
+
+    private void ensureSkeleton() {
+        String[] dirs = {"data", "data/data", "data/system",
+            "data/misc", "data/misc/keystore", "data/misc/wifi",
+            "data/misc/bluetooth", "data/local", "data/local/tmp",
+            "data/dalvik-cache", "cache", "cache/dalvik-cache",
+            "dev/socket", "dev/graphics", "proc", "sys", "sdcard",
+            "mnt/sdcard", "mnt/asec", "mnt/obb", "mnt/secure/asec",
+            "acct/uid", "dev/cpuctl", "config", "data/app",
+            "data/app-private", "data/property", "data/anr",
+            "data/tombstones", "data/system/dropbox"};
+        for (int i = 0; i < dirs.length; i++)
+            new File(guestRoot(), dirs[i]).mkdirs();
+        append("skeleton: guest directories ready (stage 2 set)\n");
+    }
+
+    private void seedBootProps() {
+        // init.rc "on boot" adj/mem table: AMS reads these.
+        String[][] kv = {
+            {"ro.FOREGROUND_APP_ADJ", "0"}, {"ro.VISIBLE_APP_ADJ", "1"},
+            {"ro.PERCEPTIBLE_APP_ADJ", "2"}, {"ro.HEAVY_WEIGHT_APP_ADJ", "3"},
+            {"ro.SECONDARY_SERVER_ADJ", "4"}, {"ro.BACKUP_APP_ADJ", "5"},
+            {"ro.HOME_APP_ADJ", "6"}, {"ro.HIDDEN_APP_MIN_ADJ", "7"},
+            {"ro.EMPTY_APP_ADJ", "15"},
+            {"ro.FOREGROUND_APP_MEM", "2048"}, {"ro.VISIBLE_APP_MEM", "3072"},
+            {"ro.PERCEPTIBLE_APP_MEM", "4096"},
+            {"ro.HEAVY_WEIGHT_APP_MEM", "4096"},
+            {"ro.SECONDARY_SERVER_MEM", "6144"}, {"ro.BACKUP_APP_MEM", "6144"},
+            {"ro.HOME_APP_MEM", "6144"}, {"ro.HIDDEN_APP_MEM", "7168"},
+            {"ro.EMPTY_APP_MEM", "8192"},
+            {"net.tcp.buffersize.default", "4096,87380,110208,4096,16384,110208"},
+            {"net.hostname", "localhost"},
+            {"ro.config.nocheckin", "1"},
+        };
+        for (int i = 0; i < kv.length; i++) props.set(kv[i][0], kv[i][1]);
+    }
+
+    // vold is stubbed host-side (AE precedent): accept, log the
+    // command, answer generic success. Clearly logged as stub.
+    private void startVoldStub() {
+        try {
+            File sockDir = new File(guestRoot(), "dev/socket");
+            sockDir.mkdirs();
+            File sock = new File(sockDir, "vold");
+            if (sock.exists()) sock.delete();
+            final LocalServerSocket srv =
+                new LocalServerSocket(sock.getAbsolutePath());
+            append("vold stub listening: " + sock.getAbsolutePath() + "\n");
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    while (propRunning) {
+                        try {
+                            final LocalSocket c = srv.accept();
+                            new Thread(new Runnable() {
+                                @Override public void run() {
+                                    try {
+                                        BufferedReader r = new BufferedReader(
+                                            new InputStreamReader(
+                                                c.getInputStream(),
+                                                StandardCharsets.UTF_8));
+                                        String line;
+                                        while ((line = r.readLine()) != null) {
+                                            append("vold-stub cmd: " + line
+                                                + "\n");
+                                            c.getOutputStream().write(
+                                                "200 0 Command okay\n"
+                                                .getBytes(
+                                                    StandardCharsets.UTF_8));
+                                            c.getOutputStream().flush();
+                                        }
+                                    } catch (Exception ignored) {}
+                                    try { c.close(); } catch (Exception e) {}
+                                }
+                            }).start();
+                        } catch (Exception e) {
+                            if (propRunning)
+                                append("[vold stub accept: " + e + "]\n");
+                            return;
+                        }
+                    }
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+        } catch (Exception e) {
+            append("[vold stub failed: " + e + "]\n");
+        }
+    }
+
+    private Process spawnGuest(String label, String guestPath,
+                               String[] guestArgs, int uid, int gid,
+                               String socketName) throws Exception {
+        String nativeDir = getApplicationInfo().nativeLibraryDir;
+        List<String> cmd = new ArrayList<String>();
+        if (socketName != null) {
+            cmd.add(new File(nativeDir, "liblauncher.so")
+                .getAbsolutePath());
+            cmd.add(socketName + "=" + new File(guestRoot(),
+                "dev/socket/" + socketName).getAbsolutePath());
+            cmd.add("--");
+        }
+        cmd.add(new File(nativeDir, "libqemu.so").getAbsolutePath());
+        cmd.add("-L");
+        cmd.add(guestRoot().getAbsolutePath());
+        cmd.add("-0");
+        cmd.add(guestPath);
+        cmd.add(new File(guestRoot(), guestPath.substring(1))
+            .getAbsolutePath());
+        if (guestArgs != null)
+            for (int i = 0; i < guestArgs.length; i++)
+                cmd.add(guestArgs[i]);
+        Process p = spawn(label, cmd, guestEnv(uid, gid));
+        props.set("init.svc." + label, "running");
+        writePropArea();
+        return p;
+    }
+
+    // True-pixel fb preview: poll the fb0 backing file, decode
+    // RGB565, show it. No decoration, no overlay.
+    private void startFbPreview() {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                File fb = new File(guestRoot(), "dev/graphics/fb0");
+                byte[] buf = new byte[480 * 800 * 2];
+                while (propRunning) {
+                    try {
+                        Thread.sleep(700);
+                        if (!fb.exists() || fb.length() < buf.length)
+                            continue;
+                        FileInputStream in = new FileInputStream(fb);
+                        int got = 0;
+                        while (got < buf.length) {
+                            int n = in.read(buf, got, buf.length - got);
+                            if (n < 0) break;
+                            got += n;
+                        }
+                        in.close();
+                        if (got < buf.length) continue;
+                        int[] px = new int[480 * 800];
+                        long nz = 0;
+                        for (int i = 0; i < px.length; i++) {
+                            int v = (buf[i * 2] & 0xff)
+                                | ((buf[i * 2 + 1] & 0xff) << 8);
+                            if (v != 0) nz++;
+                            int r = ((v >> 11) & 0x1f) << 3;
+                            int g = ((v >> 5) & 0x3f) << 2;
+                            int b = (v & 0x1f) << 3;
+                            px[i] = 0xff000000 | (r << 16) | (g << 8) | b;
+                        }
+                        fbNonZeroPx = nz;
+                        final Bitmap bmp = Bitmap.createBitmap(px, 480, 800,
+                            Bitmap.Config.ARGB_8888);
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                fbView.setImageBitmap(bmp);
+                            }
+                        });
+                    } catch (Exception ignored) {}
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void startStage2() {
         try {
             File sm = new File(guestRoot(), "system/bin/servicemanager");
             if (!sm.exists()) {
@@ -389,7 +605,6 @@ public class MainActivity extends Activity {
                 return;
             }
             if (props.snapshot().isEmpty()) {
-                // Tree from a previous session: reload props from disk.
                 java.util.HashMap<String, String> bp =
                     new java.util.HashMap<String, String>();
                 File bf = new File(guestRoot(), "system/build.prop");
@@ -408,14 +623,18 @@ public class MainActivity extends Activity {
             }
             sawAddService = false;
             sawReply = false;
-            append("\n== stage 1 start ==\n");
+            sawBootCompleted = false;
+            servicesSeen.clear();
+            append("\n== stage 2 start ==\n");
             setLamp(0xFFF9A825, "starting");
-            // 1. property first (AE order), area file + socket.
+            ensureSkeleton();
             ensureFramebuffer();
+            seedBootProps();
             writePropArea();
             if (!propRunning) startPropertyService();
+            startVoldStub();
+            startFbPreview();
             String nativeDir = getApplicationInfo().nativeLibraryDir;
-            // 2. binder daemon.
             if (binderSock().exists()) binderSock().delete();
             List<String> bd = new ArrayList<String>();
             bd.add(new File(nativeDir, "libbinderd.so").getAbsolutePath());
@@ -425,56 +644,75 @@ public class MainActivity extends Activity {
                 Thread.sleep(100);
             append("binder socket present: " + binderSock().exists()
                 + "\n");
-            String qemu = new File(nativeDir, "libqemu.so")
-                .getAbsolutePath();
-            // 3. servicemanager (uid system=1000).
-            List<String> smCmd = new ArrayList<String>();
-            smCmd.add(qemu);
-            smCmd.add("-L");
-            smCmd.add(guestRoot().getAbsolutePath());
-            smCmd.add("-0");
-            smCmd.add("/system/bin/servicemanager");
-            smCmd.add(new File(guestRoot(),
-                "system/bin/servicemanager").getAbsolutePath());
-            Process smProc = spawn("servicemanager", smCmd,
-                guestEnv(1000, 1000));
-            Thread.sleep(1500);
-            append("servicemanager alive after 1.5s: "
-                + isAlive(smProc) + "\n");
-            props.set("init.svc.servicemanager",
-                isAlive(smProc) ? "running" : "stopped");
-            writePropArea();
-            // 4. SurfaceFlinger (uid graphics=1003). bootanimation
-            // is never run.
-            List<String> sfCmd = new ArrayList<String>();
-            sfCmd.add(qemu);
-            sfCmd.add("-L");
-            sfCmd.add(guestRoot().getAbsolutePath());
-            sfCmd.add("-0");
-            sfCmd.add("/system/bin/surfaceflinger");
-            sfCmd.add(new File(guestRoot(),
-                "system/bin/surfaceflinger").getAbsolutePath());
-            Process sfProc = spawn("surfaceflinger", sfCmd,
-                guestEnv(1003, 1003));
-            Thread.sleep(3000);
-            append("surfaceflinger alive after 3s: " + isAlive(sfProc)
-                + "\n");
+            // AE order: servicemanager -> SF -> keystore/installd/
+            // netd/media -> zygote last. bootanimation never runs,
+            // vold is the host stub above.
+            Process smProc = spawnGuest("servicemanager",
+                "/system/bin/servicemanager", null, 1000, 1000, null);
+            Thread.sleep(1200);
             append("servicemanager alive: " + isAlive(smProc) + "\n");
-            props.set("init.svc.surfaceflinger",
-                isAlive(sfProc) ? "running" : "stopped");
-            writePropArea();
-            boolean pass = isAlive(smProc) && isAlive(sfProc)
-                && sawAddService && sawReply;
-            append("stage 1 judgement: sm=" + isAlive(smProc)
-                + " sf=" + isAlive(sfProc)
-                + " addService=" + sawAddService
-                + " reply=" + sawReply
+            Process sfProc = spawnGuest("surfaceflinger",
+                "/system/bin/surfaceflinger", null, 1003, 1003, null);
+            Thread.sleep(2500);
+            append("surfaceflinger alive: " + isAlive(sfProc)
+                + " addService=" + sawAddService + " reply=" + sawReply
+                + "\n");
+            Process ksProc = spawnGuest("keystore",
+                "/system/bin/keystore",
+                new String[]{"/data/misc/keystore"}, 1017, 1017,
+                "keystore");
+            Thread.sleep(600);
+            append("keystore alive: " + isAlive(ksProc) + "\n");
+            Process idProc = spawnGuest("installd",
+                "/system/bin/installd", null, 0, 0, "installd");
+            Thread.sleep(600);
+            append("installd alive: " + isAlive(idProc) + "\n");
+            Process ndProc = spawnGuest("netd",
+                "/system/bin/netd", null, 0, 0, "netd");
+            Thread.sleep(600);
+            append("netd alive: " + isAlive(ndProc) + "\n");
+            Process mdProc = spawnGuest("media",
+                "/system/bin/mediaserver", null, 1013, 1013, null);
+            Thread.sleep(1200);
+            append("media alive: " + isAlive(mdProc) + "\n");
+            Process zyProc = spawnGuest("zygote",
+                "/system/bin/app_process",
+                new String[]{"-Xzygote", "/system/bin", "--zygote",
+                    "--start-system-server"},
+                0, 0, "zygote");
+            // Monitor: desktop criteria = boot_completed seen +
+            // nonzero fb frame + zygote still alive. Up to 120s,
+            // progress line every 10s. No zygote restart masking:
+            // if zygote dies, the field is judged failed as-is.
+            boolean pass = false;
+            for (int t = 0; t < 120; t += 5) {
+                Thread.sleep(5000);
+                append("monitor t=" + (t + 5) + "s zygote="
+                    + isAlive(zyProc) + " sm=" + isAlive(smProc)
+                    + " sf=" + isAlive(sfProc)
+                    + " bootCompleted=" + sawBootCompleted
+                    + " fbPx=" + fbNonZeroPx
+                    + " services=" + servicesSeen.size() + " "
+                    + servicesSeen + "\n");
+                saveLog();
+                if (!isAlive(zyProc)) break;
+                if (sawBootCompleted && fbNonZeroPx > 10000) {
+                    pass = true;
+                    break;
+                }
+            }
+            append("stage 2 judgement: zygote=" + isAlive(zyProc)
+                + " sm=" + isAlive(smProc) + " sf=" + isAlive(sfProc)
+                + " bootCompleted=" + sawBootCompleted
+                + " fbPx=" + fbNonZeroPx
+                + " services=" + servicesSeen
                 + " -> " + (pass ? "PASS" : "FAIL") + "\n");
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
-                pass ? "guest boot criteria met" : "stage 1 failed");
+                pass ? "desktop criteria met" : "stage 2 failed");
             saveLog();
         } catch (Exception e) {
-            append("[stage1 failed: " + e + "]\n");
+            append("[stage2 failed: " + e + "]\n");
+            setLamp(0xFFD32F2F, "stage 2 exception");
             saveLog();
         }
     }

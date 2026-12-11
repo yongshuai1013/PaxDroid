@@ -20,13 +20,16 @@ jobs:
           sudo apt-get install -y -qq musl-tools
           musl-gcc -O2 -Wall -Wextra -static \
             -o out/binderd native/binderd.c
-          file out/binderd; ls -l out/binderd
+          musl-gcc -O2 -Wall -Wextra -static \
+            -o out/launcher native/launcher.c
+          file out/binderd out/launcher; ls -l out/binderd out/launcher
       - uses: actions/upload-artifact@v4
         with:
           name: qemu-arm
           path: |
             out/qemu-arm
             out/binderd
+            out/launcher
             out/BUILD-MANIFEST.txt
 
   apk:
@@ -52,7 +55,7 @@ jobs:
         run: |
           printf '%s' "$PAXDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/paxdroid.p12"
           chmod 600 "$RUNNER_TEMP/paxdroid.p12"
-      - name: Build APK (fixed project key, stage 1)
+      - name: Build APK (fixed project key, stage 2)
         env:
           PAXDROID_KEYSTORE_FILE: ${{ runner.temp }}/paxdroid.p12
           PAXDROID_KEYSTORE_PASSWORD: ${{ secrets.PAXDROID_KEYSTORE_PASSWORD }}
@@ -62,5 +65,5 @@ jobs:
         with:
           name: paxdroid-apk
           path: |
-            out/PaxDroid-stage1.apk
+            out/PaxDroid-stage2.apk
             out/BUILD-MANIFEST.txt
