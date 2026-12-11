@@ -27,6 +27,18 @@ anywhere — shell UI and later guest display stay raw so what is on
 screen remains directly judgeable (lesson from PaxVM, where the boot
 animation masked whether the desktop had actually come up).
 
+## Boot approach references
+
+How the guest gets started follows the two proven designs in this
+family, to be detailed in the stage-1 design:
+
+- **SENSES**: QEMU user-mode translation layer (above) plus firmware
+  import with on-device tree adaptation.
+- **AEmulator (AE)**: the host plays init — it reads the guest
+  `init.rc` service list and starts services in a fixed order
+  (servicemanager → SurfaceFlinger → … → zygote last),
+  bootanimation is not run, and vold is stubbed by the host.
+
 ## Layout
 
 - `qemu/patches/`, `qemu/src/` — the translation layer: QEMU 8.2.4

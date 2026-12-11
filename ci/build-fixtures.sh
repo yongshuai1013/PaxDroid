@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build ARM32 static test fixtures (busybox + hello) from source with
-# the musl.cc armv7l cross toolchain. Runs on x86_64 Linux.
+# the distro armhf cross gcc, static. Runs on x86_64 Linux.
 # These are test fixtures for stage 0, not a guest system image.
 set -euo pipefail
 PROJ="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,15 +9,14 @@ OUT="$PROJ/out"
 mkdir -p "$WORK" "$OUT"
 cd "$WORK"
 
-TC=armv7l-linux-musleabihf-cross
-if [ ! -d "$TC" ]; then
-  curl -fsSL "https://musl.cc/$TC.tgz" -o "$TC.tgz"
-  curl -fsSL "https://musl.cc/SHA512SUMS" -o SHA512SUMS
-  grep " $TC.tgz\$" SHA512SUMS | sha512sum -c -
-  tar xzf "$TC.tgz"
+# musl.cc is unreachable from GitHub runners (connect timeout,
+# run 48694020398); use the distro armhf cross gcc and link static.
+# glibc static is fine for these fixtures (uname/ls/echo/hello).
+if ! command -v arm-linux-gnueabihf-gcc >/dev/null; then
+  sudo apt-get update -q
+  sudo apt-get install -y -q gcc-arm-linux-gnueabihf
 fi
-export PATH="$WORK/$TC/bin:$PATH"
-CROSS=armv7l-linux-musleabihf-
+CROSS=arm-linux-gnueabihf-
 ${CROSS}gcc --version | head -1
 
 BB=busybox-1.36.1
