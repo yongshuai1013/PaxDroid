@@ -1,0 +1,59 @@
+# PaxDroid
+
+Run an ARM32 Android guest system on an ARM64 phone by translating its
+individual processes — there is no guest kernel. The translator is a
+modified QEMU (linux-user, `arm-linux-user` target), following the
+approach of the SENSES emulator by Istratii-tech.
+
+Status: stage 0 spike. CI builds the static `qemu-arm` translator and a
+minimal APK that runs an ARM32 static busybox + hello under translation
+on the phone, to prove the build chain and the translator on real
+hardware before any guest system work.
+
+## Import-only: no guest firmware bundled
+
+This app ships **no guest system image**. The intended design is an
+import function only: the user supplies their own firmware file, and
+the app unpacks and adapts ("tames") it on the device. The import
+target is a stock (factory) Android 2.3 firmware package; emulator
+images are only a fallback. No firmware is distributed with this
+project and no download links are provided.
+
+The ARM32 busybox and hello binaries inside the stage-0 APK are test
+fixtures built from source in CI. They are not a guest system image.
+
+## Layout
+
+- `qemu/patches/`, `qemu/src/` — the translation layer: QEMU 8.2.4
+  plus the SENSES patch set (99 patches, 43 added files), used
+  verbatim. See provenance below.
+- `ci/build-qemu.sh` — our own CI build script: Alpine 3.20 aarch64
+  chroot, musl static build of `qemu-arm` on an arm64 runner.
+- `ci/build-fixtures.sh` — builds the ARM32 static busybox + hello
+  test fixtures from source (musl cross toolchain).
+- `ci/build-apk.sh` — packages the minimal shell APK (debug-signed
+  for stage 0) with `libqemu.so` in `lib/arm64-v8a/`.
+- `app/` — minimal shell: one button, runs the stage-0 test, shows
+  and copies the log.
+- `fixtures/hello.c` — ARM32 hello test program source.
+
+## Provenance and licensing
+
+- This project as a whole: **GPL-3.0-or-later** (see `LICENSE`).
+- Translation layer (`qemu/patches/`, `qemu/src/`): taken verbatim
+  from the SENSES project by Istratii-tech
+  (https://github.com/Istratii-tech/Senses), which publishes its
+  modified QEMU under **GPL-2.0-or-later** (see
+  `qemu/COPYING-GPL-2.0`). QEMU itself is GPL-2.0-or-later with some
+  LGPL-2.1 parts; the static binary also links GLib/gettext
+  (LGPL-2.1), musl (MIT) and zlib. The corresponding license texts
+  are in `licenses/`. CI emits a `BUILD-MANIFEST.txt` recording the
+  exact inputs (QEMU 8.2.4 tarball sha256, Alpine rootfs, package
+  versions, patch hashes) so the distributed binary's corresponding
+  source is this repository plus the pinned QEMU release.
+- busybox (test fixture): GPL-2.0, built from the pinned upstream
+  tarball in CI; source at https://busybox.net.
+
+Android is a trademark of Google LLC. This project is independent and
+not affiliated with, endorsed by, or sponsored by Google, QEMU, or
+Istratii-tech.
