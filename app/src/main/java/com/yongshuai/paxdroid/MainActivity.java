@@ -196,6 +196,26 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // 0.7.1 field: guest DID blank on POWER (flip page
+    // nz0=0, txns froze) but screenOff was never toggled,
+    // so preview fallback kept showing the stale desktop
+    // page and the guest looked stuck. Host owns panel
+    // state: toggle screenOff, blank preview immediately,
+    // still send POWER so guest keyguard wakes on next.
+    private void togglePower() {
+        screenOff = !screenOff;
+        append("input: power -> screen "
+            + (screenOff ? "off" : "on") + "\n");
+        if (screenOff) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    fbView.setImageBitmap(null);
+                }
+            });
+        }
+        sendKey(116);
+    }
+
     private TextView statusView;
     private View logScroll;
 
@@ -312,7 +332,8 @@ public class MainActivity extends Activity {
             final int code = keyCodes[i];
             kb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    sendKey(code);
+                    if (code == 116) togglePower();
+                    else sendKey(code);
                 }
             });
             row3.addView(kb, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2034,6 +2055,7 @@ public class MainActivity extends Activity {
     }
 
     private void startStage2() {
+        screenOff = false;
         try {
             File sm = new File(guestRoot(), "system/bin/servicemanager");
             if (!sm.exists()) {
