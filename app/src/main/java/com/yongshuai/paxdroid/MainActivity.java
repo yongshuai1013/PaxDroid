@@ -890,8 +890,9 @@ public class MainActivity extends Activity {
             // Watchdog dumpKernelStacks). Park the
             // non-essential receivers too; SystemUI itself
             // stays (status bar), its restart was fallout.
-            "Mms", "Email", "Bluetooth", "Gallery3D",
-            "VoiceDialer", "Protips", "Nfc", "DeskClock",
+            "Mms", "Email", "EmailGoogle", "Bluetooth", "Gallery3D",
+            "Gallery3DGoogle", "VoiceDialer", "Protips", "Nfc",
+            "NfcGoogle", "DeskClock", "DeskClockGoogle",
             "NetworkLocation"};
         for (int i = 0; i < apps.length; i++) {
             String[] exts = {".apk", ".odex"};
@@ -1352,6 +1353,15 @@ public class MainActivity extends Activity {
     private Process spawnGuest(String label, String guestPath,
                                String[] guestArgs, int uid, int gid,
                                String socketName) throws Exception {
+        return spawnGuest(label, guestPath, guestArgs, uid, gid,
+            socketName, null);
+    }
+
+    private Process spawnGuest(String label, String guestPath,
+                               String[] guestArgs, int uid, int gid,
+                               String socketName,
+                               java.util.Map<String, String> extraEnv)
+            throws Exception {
         String nativeDir = getApplicationInfo().nativeLibraryDir;
         List<String> cmd = new ArrayList<String>();
         // Every guest goes through the launcher: Gingerbread
@@ -1379,7 +1389,9 @@ public class MainActivity extends Activity {
         if (guestArgs != null)
             for (int i = 0; i < guestArgs.length; i++)
                 cmd.add(guestArgs[i]);
-        Process p = spawn(label, cmd, guestEnv(uid, gid));
+        java.util.Map<String, String> env = guestEnv(uid, gid);
+        if (extraEnv != null) env.putAll(extraEnv);
+        Process p = spawn(label, cmd, env);
         props.set("init.svc." + label, "running");
         writePropArea();
         return p;
@@ -1749,7 +1761,10 @@ public class MainActivity extends Activity {
                                 "com.android.commands.am.Am", "start",
                                 "-a", "android.intent.action.MAIN",
                                 "-c", "android.intent.category.HOME"},
-                            1000, 1000, null);
+                            1000, 1000, null,
+                            java.util.Collections.singletonMap(
+                                "CLASSPATH",
+                                "/system/framework/am.jar"));
                     } catch (Exception e) {
                         append("[desktop recovery am failed: " + e
                             + "]\n");
