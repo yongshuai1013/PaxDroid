@@ -1538,6 +1538,12 @@ public class MainActivity extends Activity {
             // field): no locale was ever seeded.
             {"persist.sys.language", "en"},
             {"persist.sys.country", "US"},
+            // Guest epoch already tracks host realtime via qemu;
+            // 0.6.9 field clock was exactly 8h behind host
+            // (guest 13:59 vs host 21:59 Taipei) = UTC default.
+            // 2.3 libcore TimeZone reads persist.sys.timezone.
+            {"persist.sys.timezone",
+             java.util.TimeZone.getDefault().getID()},
             {"ro.product.locale.language", "en"},
             {"ro.product.locale.region", "US"},
             {"ro.kernel.qemu", "1"},
