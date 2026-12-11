@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private volatile String guestState = "not running";
 
     private volatile boolean sawBootCompleted;
+    private volatile int launcherPid;
     private final java.util.Set<String> servicesSeen =
         java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private volatile boolean sawAddService;
@@ -398,6 +399,20 @@ public class MainActivity extends Activity {
         // sys.boot_completed is written by init (absent here);
         // PowerManagerService.bootCompleted is the guest's own
         // system-ready signal (seen in 0.5.4 field log).
+        // Guest pids are host pids (qemu processes); remember the
+        // Launcher's so the monitor can restart it if its window
+        // surface died at birth (see desktop recovery below).
+        if (s.contains("Start proc com.android.launcher ")) {
+            int pi = s.indexOf("pid=");
+            if (pi >= 0) {
+                try {
+                    String rest = s.substring(pi + 4).trim();
+                    int sp = rest.indexOf(' ');
+                    launcherPid = Integer.parseInt(
+                        sp > 0 ? rest.substring(0, sp) : rest);
+                } catch (Exception ignored) {}
+            }
+        }
         if (s.contains("dev.bootcomplete=1")
                 || s.contains("sys.boot_completed=1")
                 || s.contains("PowerManagerService: bootCompleted"))
@@ -617,6 +632,11 @@ public class MainActivity extends Activity {
             new File(getFilesDir(), "guest-kill.log").getAbsolutePath());
         env.put("GUEST_EXIT_LOG",
             new File(getFilesDir(), "guest-exit.log").getAbsolutePath());
+        // ashmem shim journal: surface-buffer allocation failures
+        // (SF gralloc -> /dev/ashmem) are otherwise silent; the
+        // 0.5.15 field OutOfResourcesException left no errno.
+        env.put("GUEST_ASHMEM_LOG",
+            new File(getFilesDir(), "guest-ashmem.log").getAbsolutePath());
         env.put("GUEST_UID", Integer.toString(uid));
         env.put("GUEST_GID", Integer.toString(gid));
         // qemu patch 0017: each guest process publishes its guest
@@ -1405,6 +1425,7 @@ public class MainActivity extends Activity {
             sawAddService = false;
             sawReply = false;
             sawBootCompleted = false;
+            launcherPid = 0;
             servicesSeen.clear();
             fbFrames = 0;
             fbHasGoodFrame = false;
@@ -1564,6 +1585,8 @@ public class MainActivity extends Activity {
             // progress line every 10s. No zygote restart masking:
             // if zygote dies, the field is judged failed as-is.
             boolean pass = false;
+            int recoveryAttempts = 0;
+            int lastRecoveryT = -100;
             for (int t = 0; t < 120; t += 5) {
                 Thread.sleep(5000);
                 append("monitor t=" + (t + 5) + "s zygote="
@@ -1579,6 +1602,45 @@ public class MainActivity extends Activity {
                     pass = true;
                     break;
                 }
+                // Desktop recovery (0.5.15 field): boot completed,
+                // services=53, Launcher Displayed, yet fb stayed
+                // status-bar-only (fbPx=1197) for 100s+. One
+                // WindowManager OutOfResourcesException creating
+                // surface during the boot app storm, no second
+                // failure, flips kept coming: the Launcher window
+                // surface died at birth and its ViewRoot never
+                // redraws (GB WMS waits a bit, kills apps, but the
+                // client is not re-laid-out). Wallpaper/IMemory/
+                // RenderScript lines also occur in the 0.5.7 PASS
+                // log, so they are not the cause. Recovery: after
+                // the storm (t>=25s, bootCompleted seen, desktop
+                // still absent) kill the Launcher process so AMS
+                // restarts HOME with a fresh window/surface, then
+                // re-send the HOME intent. At most twice.
+                if (sawBootCompleted && fbNonZeroPx <= 10000
+                        && t + 5 >= 25 && recoveryAttempts < 2
+                        && t + 5 - lastRecoveryT >= 25) {
+                    recoveryAttempts++;
+                    lastRecoveryT = t + 5;
+                    append("desktop recovery attempt "
+                        + recoveryAttempts + " at t=" + (t + 5)
+                        + "s fbPx=" + fbNonZeroPx
+                        + " launcherPid=" + launcherPid + "\n");
+                    if (launcherPid > 0)
+                        android.os.Process.killProcess(launcherPid);
+                    Thread.sleep(3000);
+                    try {
+                        spawnGuest("am-home", "/system/bin/app_process",
+                            new String[]{"/system/bin",
+                                "com.android.commands.am.Am", "start",
+                                "-a", "android.intent.action.MAIN",
+                                "-c", "android.intent.category.HOME"},
+                            1000, 1000, null);
+                    } catch (Exception e) {
+                        append("[desktop recovery am failed: " + e
+                            + "]\n");
+                    }
+                }
             }
             append("stage 2 judgement: zygote=" + isAlive(zyProc)
                 + " sm=" + isAlive(smProc) + " sf=" + isAlive(sfProc)
@@ -1590,6 +1652,7 @@ public class MainActivity extends Activity {
             Thread.sleep(800);
             dumpJournal("kill-log", "guest-kill.log");
             dumpJournal("exit-log", "guest-exit.log");
+            dumpJournal("ashmem-log", "guest-ashmem.log");
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
                 pass ? "desktop criteria met" : "stage 2 failed");
             saveLog();

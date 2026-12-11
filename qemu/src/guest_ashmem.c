@@ -269,6 +269,7 @@ int guest_ashmem_try_open(const char *path, int *fd)
         mfd = memfd_create(GUEST_ASHMEM_TAG, 0);
     }
     if (mfd < 0) {
+        alog("memfd_create failed: %s", strerror(errno));
         *fd = -1;
         return 1;                      /* errno уже выставлен */
     }
@@ -336,6 +337,8 @@ int guest_ashmem_ioctl(int fd, unsigned long req, abi_ulong arg, abi_long *ret)
          * этот ioctl объявлен _IOW(…, size_t), и ядро берёт arg как число.
          */
         if (ftruncate(fd, (off_t)(uint32_t)arg) < 0) {
+            alog("fd %d SET_SIZE %u ftruncate failed: %s",
+                 fd, (unsigned)(uint32_t)arg, strerror(errno));
             *ret = -1;
             return 1;
         }
