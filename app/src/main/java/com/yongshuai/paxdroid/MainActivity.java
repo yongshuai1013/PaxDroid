@@ -1180,6 +1180,52 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // 0.7.2 field: Power off/on toggles worked (guest blanked
+    // nz0=0, flips resumed) but wake went straight to desktop,
+    // no keyguard, and the unchanged desktop looked stuck.
+    // SetupWizard is parked and data is fresh every boot, so
+    // secure device_provisioned is never set; GB
+    // KeyguardViewMediator suppresses lockscreen until
+    // provisioned. Seed settings.db before guest start with
+    // the provider's own schema/version (soju
+    // SettingsProvider.odex: DatabaseHelper version 57,
+    // tables system/secure/bookmarks/bluetooth_devices).
+    private void ensureProvisionedSettings() {
+        try {
+            File dir = new File(guestRoot(),
+                "data/data/com.android.providers.settings/databases");
+            dir.mkdirs();
+            File dbf = new File(dir, "settings.db");
+            if (dbf.isFile()) dbf.delete();
+            android.database.sqlite.SQLiteDatabase db =
+                android.database.sqlite.SQLiteDatabase
+                    .openOrCreateDatabase(dbf, null);
+            db.execSQL("CREATE TABLE system (_id INTEGER PRIMARY KEY"
+                + " AUTOINCREMENT,name TEXT UNIQUE ON CONFLICT"
+                + " REPLACE,value TEXT);");
+            db.execSQL("CREATE TABLE secure (_id INTEGER PRIMARY KEY"
+                + " AUTOINCREMENT,name TEXT UNIQUE ON CONFLICT"
+                + " REPLACE,value TEXT);");
+            db.execSQL("CREATE TABLE bookmarks (_id INTEGER PRIMARY"
+                + " KEY,title TEXT,folder TEXT,intent TEXT,"
+                + "shortcut INTEGER,ordering INTEGER);");
+            db.execSQL("CREATE TABLE bluetooth_devices (_id INTEGER"
+                + " PRIMARY KEY,name TEXT,addr TEXT,channel INTEGER,"
+                + "type INTEGER);");
+            db.execSQL("INSERT INTO secure(name,value) VALUES"
+                + "('device_provisioned','1');");
+            db.execSQL("INSERT INTO secure(name,value) VALUES"
+                + "('lock_screen_disabled','0');");
+            db.setVersion(57);
+            db.close();
+            append("taming: seeded settings.db"
+                + " device_provisioned=1 (keyguard enabled)\n");
+        } catch (Exception e) {
+            append("[taming settings.db failed: " + e + "]\n");
+        }
+    }
+
     // 0.6.5 field: WallpaperService no longer reports Unknown
     // component and one full frame draws (nz0=367045 at flips=16,
     // static wallpaper + status bar), then both pages fall back
@@ -2127,6 +2173,7 @@ public class MainActivity extends Activity {
             ensureFreshGuestData();
             ensureStaticWallpaper();
             ensureGuestKeylayout();
+            ensureProvisionedSettings();
             ensureUnparkStormApps();
             ensureLauncherAllApps2D();
             ensureNoBluetoothFeature();
