@@ -927,6 +927,27 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // 0.6.5 field: WallpaperService no longer reports Unknown
+    // component and one full frame draws (nz0=367045 at flips=16,
+    // static wallpaper + status bar), then both pages fall back
+    // to status-bar only (nz=1293) while Launcher Displayed x3.
+    // Wallpaper line is fixed; the Launcher window composites
+    // black with no icons. Its database was created across many
+    // boots while the parked-app set kept changing (favorites
+    // referencing parked apps, search-widget bind NPE in log),
+    // so workspace loads empty. Clear Launcher databases each
+    // boot so favorites rebuild against the current tree.
+    private void ensureFreshLauncherDb() {
+        File dir = new File(guestRoot(),
+            "data/data/com.android.launcher/databases");
+        File[] fs = dir.listFiles();
+        int n = 0;
+        if (fs != null) for (File f : fs) if (f.delete()) n++;
+        append("taming: cleared launcher databases (" + n
+            + " files, favorites rebuild)\n");
+    }
+
     // GenieWidget (news/weather) is the sender of the two
     // sync frames that never got replies in the 0.5.16 field
     // (pid 12378 -> system_server code=5 age=41s, code=17
@@ -1654,6 +1675,7 @@ public class MainActivity extends Activity {
             ensureNoSetupWizard();
             ensureNoLiveWallpaper();
             ensureStaticWallpaper();
+            ensureFreshLauncherDb();
             ensureNoGenieWidget();
             ensureNoBootStormApps();
             ensureNoBluetoothFeature();
