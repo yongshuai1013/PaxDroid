@@ -100,3 +100,12 @@ Certificate SHA-256 fingerprint:
 Every release from 0.2.1-stage1 on uses this key, so new builds
 install over old ones. Builds up to 0.2.0-stage1 used a throwaway
 debug key: uninstall that once before installing 0.2.1-stage1.
+
+## Status lamp
+
+Red = guest not running or failed, yellow = starting, green =
+guest boot criteria met. Stage 1 criteria: servicemanager and
+SurfaceFlinger alive plus binderd ADD_SERVICE (SurfaceFlinger)
+with its REPLY delivered. Later stages redefine green as the
+desktop standing stable. The lamp is bound to the real criteria
+and drops back to red if a guest process exits.

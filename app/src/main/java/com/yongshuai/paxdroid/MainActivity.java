@@ -33,6 +33,10 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1;
     private TextView logView;
+    private TextView lampView;
+    private volatile boolean sawAddService;
+    private volatile boolean sawReply;
+    private volatile boolean guestGreen;
     private final StringBuilder log = new StringBuilder();
     private final List<Process> procs = new ArrayList<Process>();
     private PropertyStore props = new PropertyStore();
@@ -47,6 +51,18 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        lampView = new TextView(this);
+        lampView.setText("\u25CF");
+        lampView.setTextSize(22);
+        lampView.setTextColor(0xFFD32F2F);
+        TextView title = new TextView(this);
+        title.setText(" PaxDroid 0.2.2-stage1");
+        title.setTextSize(20);
+        titleRow.addView(lampView);
+        titleRow.addView(title);
+        root.addView(titleRow);
         Button imp = new Button(this);
         imp.setText("Import firmware");
         Button start = new Button(this);
@@ -94,7 +110,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.2.1-stage1 ready.\n");
+        append("PaxDroid 0.2.2-stage1 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -131,7 +147,26 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // Lamp: red = not running/failed, yellow = starting,
+    // green = guest boot criteria met (stage 1: servicemanager
+    // and SurfaceFlinger alive + ADD_SERVICE REPLY seen).
+    private void setLamp(final int color, final String why) {
+        guestGreen = (color == 0xFF2E7D32);
+        append("lamp=" + (guestGreen ? "green"
+            : color == 0xFFF9A825 ? "yellow" : "red")
+            + " (" + why + ")\n");
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                lampView.setTextColor(color);
+            }
+        });
+    }
+
     private void append(final String s) {
+        if (s.contains("ADD_SERVICE name=SurfaceFlinger"))
+            sawAddService = true;
+        if (sawAddService && s.contains("REPLY delivered"))
+            sawReply = true;
         synchronized (log) { log.append(s); }
         runOnUiThread(new Runnable() {
             @Override public void run() {
@@ -288,6 +323,8 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 try {
                     append(label + " exited rc=" + p.waitFor() + "\n");
+                    if (guestGreen) setLamp(0xFFD32F2F,
+                        label + " exited");
                 } catch (Exception ignored) {}
                 saveLog();
             }
@@ -340,7 +377,10 @@ public class MainActivity extends Activity {
                 r.close();
                 loadProps(bp);
             }
+            sawAddService = false;
+            sawReply = false;
             append("\n== stage 1 start ==\n");
+            setLamp(0xFFF9A825, "starting");
             // 1. property first (AE order), area file + socket.
             writePropArea();
             if (!propRunning) startPropertyService();
@@ -362,7 +402,10 @@ public class MainActivity extends Activity {
             smCmd.add(qemu);
             smCmd.add("-L");
             smCmd.add(guestRoot().getAbsolutePath());
+            smCmd.add("-0");
             smCmd.add("/system/bin/servicemanager");
+            smCmd.add(new File(guestRoot(),
+                "system/bin/servicemanager").getAbsolutePath());
             Process smProc = spawn("servicemanager", smCmd,
                 guestEnv(1000, 1000));
             Thread.sleep(1500);
@@ -377,7 +420,10 @@ public class MainActivity extends Activity {
             sfCmd.add(qemu);
             sfCmd.add("-L");
             sfCmd.add(guestRoot().getAbsolutePath());
+            sfCmd.add("-0");
             sfCmd.add("/system/bin/surfaceflinger");
+            sfCmd.add(new File(guestRoot(),
+                "system/bin/surfaceflinger").getAbsolutePath());
             Process sfProc = spawn("surfaceflinger", sfCmd,
                 guestEnv(1003, 1003));
             Thread.sleep(3000);
@@ -387,9 +433,15 @@ public class MainActivity extends Activity {
             props.set("init.svc.surfaceflinger",
                 isAlive(sfProc) ? "running" : "stopped");
             writePropArea();
-            append("stage 1 judgement: binderd log must show "
-                + "ADD_SERVICE (SurfaceFlinger) and its REPLY; "
-                + "both processes alive = stage 1 pass.\n");
+            boolean pass = isAlive(smProc) && isAlive(sfProc)
+                && sawAddService && sawReply;
+            append("stage 1 judgement: sm=" + isAlive(smProc)
+                + " sf=" + isAlive(sfProc)
+                + " addService=" + sawAddService
+                + " reply=" + sawReply
+                + " -> " + (pass ? "PASS" : "FAIL") + "\n");
+            setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
+                pass ? "guest boot criteria met" : "stage 1 failed");
             saveLog();
         } catch (Exception e) {
             append("[stage1 failed: " + e + "]\n");
@@ -416,6 +468,7 @@ public class MainActivity extends Activity {
             if (propServer != null) propServer.close();
         } catch (Exception ignored) {}
         propServer = null;
+        setLamp(0xFFD32F2F, "guest stopped");
         append("guest stopped.\n");
         saveLog();
     }
