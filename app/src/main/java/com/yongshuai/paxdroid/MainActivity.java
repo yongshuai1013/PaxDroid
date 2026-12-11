@@ -345,10 +345,13 @@ public class MainActivity extends Activity {
         imp.setText("Import firmware");
         Button copy = new Button(this);
         copy.setText("Copy log");
+        Button clearData = new Button(this);
+        clearData.setText("Clear data");
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.addView(imp, new LinearLayout.LayoutParams(0, -2, 1f));
         row2.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+        row2.addView(clearData, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(row2);
         LinearLayout row3 = new LinearLayout(this);
         row3.setOrientation(LinearLayout.HORIZONTAL);
@@ -429,6 +432,29 @@ public class MainActivity extends Activity {
                     log.toString()));
                 Toast.makeText(MainActivity.this, "copied",
                     Toast.LENGTH_SHORT).show();
+            }
+        });
+        clearData.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Clear guest data?")
+                    .setMessage("Guest settings and installed apps "
+                        + "will be erased. Stop the guest first.")
+                    .setPositiveButton("Clear",
+                        new android.content.DialogInterface
+                            .OnClickListener() {
+                        @Override public void onClick(
+                                android.content.DialogInterface d,
+                                int w) {
+                            new Thread(new Runnable() {
+                                @Override public void run() {
+                                    clearGuestData();
+                                }
+                            }).start();
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
             }
         });
         append("PaxDroid " + versionName()
@@ -777,7 +803,11 @@ public class MainActivity extends Activity {
                     append("prop set " + name + "=" + value
                         + (ok ? "" : " (rejected: ro.* first wins)")
                         + "\n");
-                    if (ok) writePropArea();
+                    if (ok) {
+                        writePropArea();
+                        if (name.startsWith("persist."))
+                            savePersistProp(name, value);
+                    }
                 } else {
                     append("[property cmd " + cmd + " ignored]\n");
                 }
@@ -839,6 +869,12 @@ public class MainActivity extends Activity {
         env.put("PATH", "/sbin:/system/bin:/system/xbin");
         env.put("GUEST_BINDER", binderSock().getAbsolutePath());
         env.put("GUEST_INPUT", inputSock().getAbsolutePath());
+        // qemu guest_net redirect: guest 80/443/53 land on the
+        // host proxy (startNetProxy); guest TLS is 2010-era and
+        // bionic DNS does not resolve through the host stack.
+        env.put("GUEST_HTTP80", "18080");
+        env.put("GUEST_HTTPS443", "18443");
+        env.put("GUEST_DNS53", "18053");
         env.put("GUEST_BINDER_LOG",
             new File(getFilesDir(), "binder-shim.log").getAbsolutePath());
         // qemu patches 0090/0070: who-killed-whom and guest exit
@@ -1103,6 +1139,15 @@ public class MainActivity extends Activity {
                 append("taming: static wallpaper already seeded\n");
                 return;
             }
+            // Persistence: a user-set wallpaper (info present,
+            // not the wrong 0.6.4 systemui component) is kept;
+            // seed only fills the missing/broken case.
+            if (cur.length() > 0
+                    && !cur.contains("com.android.systemui/")
+                    && new File(dir, "wallpaper").isFile()) {
+                append("taming: user wallpaper kept\n");
+                return;
+            }
             Bitmap bmp = Bitmap.createBitmap(960, 800,
                 Bitmap.Config.ARGB_8888);
             int[] px = new int[960 * 800];
@@ -1197,30 +1242,39 @@ public class MainActivity extends Activity {
                 "data/data/com.android.providers.settings/databases");
             dir.mkdirs();
             File dbf = new File(dir, "settings.db");
-            if (dbf.isFile()) dbf.delete();
+            boolean existed = dbf.isFile() && dbf.length() > 0;
             android.database.sqlite.SQLiteDatabase db =
                 android.database.sqlite.SQLiteDatabase
                     .openOrCreateDatabase(dbf, null);
-            db.execSQL("CREATE TABLE system (_id INTEGER PRIMARY KEY"
-                + " AUTOINCREMENT,name TEXT UNIQUE ON CONFLICT"
-                + " REPLACE,value TEXT);");
-            db.execSQL("CREATE TABLE secure (_id INTEGER PRIMARY KEY"
-                + " AUTOINCREMENT,name TEXT UNIQUE ON CONFLICT"
-                + " REPLACE,value TEXT);");
-            db.execSQL("CREATE TABLE bookmarks (_id INTEGER PRIMARY"
-                + " KEY,title TEXT,folder TEXT,intent TEXT,"
-                + "shortcut INTEGER,ordering INTEGER);");
-            db.execSQL("CREATE TABLE bluetooth_devices (_id INTEGER"
-                + " PRIMARY KEY,name TEXT,addr TEXT,channel INTEGER,"
-                + "type INTEGER);");
-            db.execSQL("INSERT INTO secure(name,value) VALUES"
-                + "('device_provisioned','1');");
-            db.execSQL("INSERT INTO secure(name,value) VALUES"
-                + "('lock_screen_disabled','0');");
-            db.setVersion(57);
+            // Persistence: create schema only when missing and
+            // fill device_provisioned only when absent; user
+            // settings in an existing db are never overwritten.
+            db.execSQL("CREATE TABLE IF NOT EXISTS system (_id INTEGER"
+                + " PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE ON"
+                + " CONFLICT REPLACE,value TEXT);");
+            db.execSQL("CREATE TABLE IF NOT EXISTS secure (_id INTEGER"
+                + " PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE ON"
+                + " CONFLICT REPLACE,value TEXT);");
+            db.execSQL("CREATE TABLE IF NOT EXISTS bookmarks (_id"
+                + " INTEGER PRIMARY KEY,title TEXT,folder TEXT,"
+                + "intent TEXT,shortcut INTEGER,ordering INTEGER);");
+            db.execSQL("CREATE TABLE IF NOT EXISTS bluetooth_devices"
+                + " (_id INTEGER PRIMARY KEY,name TEXT,addr TEXT,"
+                + "channel INTEGER,type INTEGER);");
+            db.execSQL("INSERT INTO secure(name,value) SELECT"
+                + " 'device_provisioned','1' WHERE NOT EXISTS"
+                + " (SELECT 1 FROM secure WHERE"
+                + " name='device_provisioned');");
+            db.execSQL("INSERT INTO secure(name,value) SELECT"
+                + " 'lock_screen_disabled','0' WHERE NOT EXISTS"
+                + " (SELECT 1 FROM secure WHERE"
+                + " name='lock_screen_disabled');");
+            if (db.getVersion() == 0) db.setVersion(57);
             db.close();
-            append("taming: seeded settings.db"
-                + " device_provisioned=1 (keyguard enabled)\n");
+            append("taming: settings.db "
+                + (existed ? "kept, device_provisioned ensured"
+                           : "seeded device_provisioned=1")
+                + " (keyguard enabled)\n");
         } catch (Exception e) {
             append("[taming settings.db failed: " + e + "]\n");
         }
@@ -1362,13 +1416,73 @@ public class MainActivity extends Activity {
     // seeds re-run after (static wallpaper below, skeleton
     // dirs recreated). RS black SurfaceView layer: dumpsys
     // probe already logs layer evidence if it persists.
-    private void ensureFreshGuestData() {
+    // Persistence (user approved 2026-12-11): data/ is built
+    // only on first boot / when missing, then kept across
+    // boots (settings, installed apps, launcher layout).
+    // Marker distinguishes a lived-in data tree; a pre-0.7.4
+    // tree with packages.xml counts as lived-in too. Escape
+    // hatch is the Clear data button (clearGuestData).
+    private void ensureGuestData() {
+        File data = new File(guestRoot(), "data");
+        File marker = new File(data, ".paxdroid-data-v1");
+        File pkgs = new File(data, "system/packages.xml");
+        if (marker.isFile() || pkgs.isFile()) {
+            ensureSkeleton();
+            try {
+                if (!marker.isFile()) marker.createNewFile();
+            } catch (Exception ignored) {}
+            append("taming: guest data kept (persistent)\n");
+            return;
+        }
+        int[] n = {0};
+        deleteTree(data, n);
+        ensureSkeleton();
+        try { marker.createNewFile(); } catch (Exception ignored) {}
+        append("taming: guest data initialized (" + n[0]
+            + " stale entries cleared, first-boot shape)\n");
+    }
+    private void clearGuestData() {
         File data = new File(guestRoot(), "data");
         int[] n = {0};
         deleteTree(data, n);
         ensureSkeleton();
-        append("taming: cleared guest data (" + n[0]
-            + " entries, fresh-import shape)\n");
+        append("taming: guest data cleared by user (" + n[0]
+            + " entries); next Start is first-boot shape\n");
+    }
+    // persist.* props live in data/property/<name> (stock
+    // shape) so guest language/timezone choices survive boots;
+    // seedBootProps loads them over the defaults.
+    private void savePersistProp(String name, String value) {
+        try {
+            File dir = new File(guestRoot(), "data/property");
+            dir.mkdirs();
+            FileOutputStream out = new FileOutputStream(
+                new File(dir, name));
+            out.write(value.getBytes(StandardCharsets.UTF_8));
+            out.close();
+        } catch (Exception ignored) {}
+    }
+    private void loadPersistProps() {
+        File dir = new File(guestRoot(), "data/property");
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        int n = 0;
+        for (File f : fs) {
+            if (!f.isFile() || !f.getName().startsWith("persist."))
+                continue;
+            try {
+                byte[] b = new byte[(int) Math.min(f.length(), 91)];
+                FileInputStream in = new FileInputStream(f);
+                int r = in.read(b); in.close();
+                if (r > 0) {
+                    props.set(f.getName(), new String(b, 0, r,
+                        StandardCharsets.UTF_8).trim());
+                    n++;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (n > 0) append("props: loaded " + n
+            + " persisted properties\n");
     }
     private void deleteTree(File f, int[] n) {
         File[] fs = f.listFiles();
@@ -1801,6 +1915,237 @@ public class MainActivity extends Activity {
                 "return");
     }
 
+    // ---- guest network via host proxy ----
+    // qemu guest_net redirects guest 53/80/443 to these host
+    // loopback ports (GUEST_DNS53/GUEST_HTTP80/GUEST_HTTPS443).
+    // DNS: answer A queries from host resolution (guest bionic
+    // DNS does not resolve through the host stack), AAAA empty.
+    // HTTP: forward by Host header. HTTPS: relay raw bytes to
+    // the SNI host (guest TLS 1.0; sites that still accept it
+    // work, modern-only sites will refuse -- MITM with a guest
+    // CA is a later stage, not faked here).
+    private volatile boolean netProxyRunning;
+    private void startNetProxy() {
+        if (netProxyRunning) return;
+        netProxyRunning = true;
+        Thread dns = new Thread(new Runnable() {
+            @Override public void run() { dnsLoop(); }
+        });
+        dns.setDaemon(true); dns.start();
+        Thread http = new Thread(new Runnable() {
+            @Override public void run() { tcpProxyLoop(18080, false); }
+        });
+        http.setDaemon(true); http.start();
+        Thread https = new Thread(new Runnable() {
+            @Override public void run() { tcpProxyLoop(18443, true); }
+        });
+        https.setDaemon(true); https.start();
+        append("net: host proxy listening dns=18053 http=18080"
+            + " https=18443 (guest 53/80/443 redirected)\n");
+    }
+    private void dnsLoop() {
+        try {
+            java.net.DatagramSocket sock =
+                new java.net.DatagramSocket(18053,
+                    java.net.InetAddress.getByName("127.0.0.1"));
+            byte[] buf = new byte[2048];
+            while (netProxyRunning) {
+                java.net.DatagramPacket pkt =
+                    new java.net.DatagramPacket(buf, buf.length);
+                sock.receive(pkt);
+                final byte[] q = java.util.Arrays.copyOf(
+                    pkt.getData(), pkt.getLength());
+                final java.net.InetAddress from = pkt.getAddress();
+                final int fromPort = pkt.getPort();
+                final java.net.DatagramSocket s = sock;
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            byte[] resp = dnsAnswer(q);
+                            if (resp != null) s.send(
+                                new java.net.DatagramPacket(resp,
+                                    resp.length, from, fromPort));
+                        } catch (Exception ignored) {}
+                    }
+                }).start();
+            }
+        } catch (Exception e) {
+            append("[net dns proxy: " + e + "]\n");
+        }
+    }
+    private byte[] dnsAnswer(byte[] q) {
+        try {
+            if (q.length < 12) return null;
+            int qd = ((q[4] & 0xff) << 8) | (q[5] & 0xff);
+            if (qd < 1) return null;
+            StringBuilder name = new StringBuilder();
+            int i = 12;
+            while (i < q.length && q[i] != 0) {
+                int len = q[i] & 0xff;
+                if (name.length() > 0) name.append('.');
+                name.append(new String(q, i + 1, len,
+                    StandardCharsets.UTF_8));
+                i += len + 1;
+            }
+            int qend = i + 5; // root byte + qtype + qclass
+            if (qend > q.length) return null;
+            int qtype = ((q[i + 1] & 0xff) << 8) | (q[i + 2] & 0xff);
+            java.io.ByteArrayOutputStream out =
+                new java.io.ByteArrayOutputStream();
+            out.write(q[0]); out.write(q[1]); // id
+            out.write(0x81); out.write(0x80); // response, no error
+            out.write(0); out.write(1);       // qdcount
+            byte[] addr = null;
+            if (qtype == 1) { // A
+                for (java.net.InetAddress a :
+                        java.net.InetAddress.getAllByName(
+                            name.toString())) {
+                    if (a instanceof java.net.Inet4Address) {
+                        addr = a.getAddress(); break;
+                    }
+                }
+            }
+            out.write(0); out.write(addr != null ? 1 : 0); // ancount
+            out.write(0); out.write(0); // nscount
+            out.write(0); out.write(0); // arcount
+            out.write(q, 12, qend - 12); // question
+            if (addr != null) {
+                out.write(0xc0); out.write(0x0c); // name pointer
+                out.write(0); out.write(1);       // type A
+                out.write(0); out.write(1);       // class IN
+                out.write(0); out.write(0);
+                out.write(0); out.write(60);      // ttl
+                out.write(0); out.write(4);       // rdlength
+                out.write(addr);
+                append("net: dns " + name + " -> "
+                    + java.net.InetAddress.getByAddress(addr)
+                        .getHostAddress() + "\n");
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+    private void tcpProxyLoop(int port, final boolean tls) {
+        try {
+            java.net.ServerSocket srv = new java.net.ServerSocket(
+                port, 50, java.net.InetAddress.getByName("127.0.0.1"));
+            while (netProxyRunning) {
+                final java.net.Socket c = srv.accept();
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        proxyConn(c, tls);
+                    }
+                }).start();
+            }
+        } catch (Exception e) {
+            append("[net tcp proxy " + port + ": " + e + "]\n");
+        }
+    }
+    private void proxyConn(java.net.Socket c, boolean tls) {
+        java.net.Socket up = null;
+        try {
+            c.setSoTimeout(30000);
+            InputStream cin = c.getInputStream();
+            // Peek the first chunk: HTTP headers carry Host,
+            // TLS ClientHello carries SNI.
+            byte[] first = new byte[8192];
+            int n = cin.read(first);
+            if (n <= 0) { c.close(); return; }
+            String host = tls ? sniHost(first, n)
+                              : httpHost(first, n);
+            if (host == null) { c.close(); return; }
+            int port = tls ? 443 : 80;
+            int colon = host.lastIndexOf(':');
+            if (!tls && colon > 0) {
+                try {
+                    port = Integer.parseInt(
+                        host.substring(colon + 1));
+                    host = host.substring(0, colon);
+                } catch (Exception ignored) {}
+            }
+            append("net: " + (tls ? "https" : "http") + " -> "
+                + host + ":" + port + "\n");
+            up = new java.net.Socket();
+            up.connect(new java.net.InetSocketAddress(host, port),
+                15000);
+            up.setSoTimeout(60000);
+            java.io.OutputStream uout = up.getOutputStream();
+            uout.write(first, 0, n);
+            uout.flush();
+            final java.net.Socket fc = c, fu = up;
+            Thread back = new Thread(new Runnable() {
+                @Override public void run() {
+                    relay(fu, fc);
+                }
+            });
+            back.setDaemon(true); back.start();
+            relay(c, up);
+        } catch (Exception e) {
+            append("[net proxy conn: " + e + "]\n");
+        } finally {
+            try { c.close(); } catch (Exception ignored) {}
+            if (up != null)
+                try { up.close(); } catch (Exception ignored) {}
+        }
+    }
+    private void relay(java.net.Socket from, java.net.Socket to) {
+        try {
+            InputStream in = from.getInputStream();
+            java.io.OutputStream out = to.getOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                out.flush();
+            }
+        } catch (Exception ignored) {}
+        try { to.shutdownOutput(); } catch (Exception ignored) {}
+    }
+    private String httpHost(byte[] b, int n) {
+        String head = new String(b, 0, n, StandardCharsets.UTF_8);
+        for (String line : head.split("\r\n")) {
+            if (line.regionMatches(true, 0, "Host:", 0, 5))
+                return line.substring(5).trim();
+        }
+        return null;
+    }
+    private String sniHost(byte[] b, int n) {
+        try {
+            // TLS record -> handshake -> ClientHello -> extensions
+            // -> server_name. Bounds-checked throughout.
+            int i = 5; // record header
+            if (n < i + 4 || b[0] != 22) return null;
+            i += 4;    // handshake header
+            i += 2 + 32; // version + random
+            if (i >= n) return null;
+            i += 1 + (b[i] & 0xff); // session id
+            if (i + 2 > n) return null;
+            int cs = ((b[i] & 0xff) << 8) | (b[i + 1] & 0xff);
+            i += 2 + cs; // cipher suites
+            if (i >= n) return null;
+            i += 1 + (b[i] & 0xff); // compression methods
+            if (i + 2 > n) return null;
+            int extTotal = ((b[i] & 0xff) << 8) | (b[i + 1] & 0xff);
+            i += 2;
+            int extEnd = Math.min(n, i + extTotal);
+            while (i + 4 <= extEnd) {
+                int type = ((b[i] & 0xff) << 8) | (b[i + 1] & 0xff);
+                int len = ((b[i + 2] & 0xff) << 8) | (b[i + 3] & 0xff);
+                if (type == 0 && i + 4 + len <= n && len > 5) {
+                    int j = i + 4 + 2; // list len
+                    // name_type(1) + name len(2)
+                    int nl = ((b[j + 1] & 0xff) << 8)
+                        | (b[j + 2] & 0xff);
+                    return new String(b, j + 3, nl,
+                        StandardCharsets.UTF_8);
+                }
+                i += 4 + len;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     private void seedBootProps() {
         // init.rc "on boot" adj/mem table: AMS reads these.
         String[][] kv = {
@@ -1842,8 +2187,21 @@ public class MainActivity extends Activity {
             {"ro.product.locale.language", "en"},
             {"ro.product.locale.region", "US"},
             {"ro.kernel.qemu", "1"},
+            // Guest network via host proxy: bionic resolver
+            // reads net.dns1; qemu guest_net redirects the
+            // 53/80/443 traffic to the host proxy ports.
+            {"net.dns1", "8.8.8.8"},
+            {"net.dns2", "8.8.4.4"},
+            {"net.eth0.dns1", "8.8.8.8"},
+            {"dhcp.eth0.ipaddress", "10.0.2.15"},
+            {"dhcp.eth0.gateway", "10.0.2.2"},
+            {"dhcp.eth0.dns1", "8.8.8.8"},
+            {"dhcp.eth0.mask", "255.255.255.0"},
         };
         for (int i = 0; i < kv.length; i++) props.set(kv[i][0], kv[i][1]);
+        // User persist.* choices (language/timezone) win over
+        // the defaults above; defaults only fill missing.
+        loadPersistProps();
     }
 
     // vold is stubbed host-side (AE precedent): accept, log the
@@ -2170,7 +2528,7 @@ public class MainActivity extends Activity {
             ensureSkeleton();
             ensureNoSetupWizard();
             ensureNoLiveWallpaper();
-            ensureFreshGuestData();
+            ensureGuestData();
             ensureStaticWallpaper();
             ensureGuestKeylayout();
             ensureProvisionedSettings();
@@ -2190,6 +2548,7 @@ public class MainActivity extends Activity {
                 + (fwRes.isFile() ? fwRes.length() + " bytes"
                     : "MISSING") + "\n");
             ensureFramebuffer();
+            startNetProxy();
             seedBootProps();
             writePropArea();
             append("prop area: " + props.snapshot().size()
