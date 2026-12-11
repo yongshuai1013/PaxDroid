@@ -123,3 +123,13 @@ name/icon pops the menu panel up), expandable panel above it
 with the real actions only (firmware import, start, stop,
 copy log, fullscreen toggle). Log view toggles from the bar
 and auto-shows on failure. No unimplemented buttons.
+
+## Guest log and /sys skeleton (0.3.5)
+
+Guest log buffers are plain files at guest/dev/log/{main,system,
+radio,events} (qemu forces O_APPEND on /dev/log/*); the shell
+tail-parses main/system logger_entry records into the app log as
+glog/... lines. Writable /sys power/led nodes from stock init.rc
+are seeded as plain files. GUEST_KILL_LOG / GUEST_EXIT_LOG
+journals are dumped after the stage 2 judgement so a SIGKILL
+death (zygote rc=137 in the 0.3.4 field) leaves evidence.

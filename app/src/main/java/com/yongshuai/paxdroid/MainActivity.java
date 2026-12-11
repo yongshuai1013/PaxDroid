@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
                 long freeMb = Runtime.getRuntime().freeMemory()
                     / (1024 * 1024);
                 statusView.setText("stage2 / " + state
-                    + " / 0.3.4-stage2 / free " + freeMb + "MB");
+                    + " / 0.3.5-stage2 / free " + freeMb + "MB");
             }
         });
     }
@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.4-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.5-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -509,6 +509,13 @@ public class MainActivity extends Activity {
         env.put("GUEST_BINDER", binderSock().getAbsolutePath());
         env.put("GUEST_BINDER_LOG",
             new File(getFilesDir(), "binder-shim.log").getAbsolutePath());
+        // qemu patches 0090/0070: who-killed-whom and guest exit
+        // journals. Without these a SIGKILL death (zygote rc=137,
+        // 0.3.4 field) leaves no trace anywhere.
+        env.put("GUEST_KILL_LOG",
+            new File(getFilesDir(), "guest-kill.log").getAbsolutePath());
+        env.put("GUEST_EXIT_LOG",
+            new File(getFilesDir(), "guest-exit.log").getAbsolutePath());
         env.put("GUEST_UID", Integer.toString(uid));
         env.put("GUEST_GID", Integer.toString(gid));
         env.put("TMPDIR", "/data/local/tmp");
@@ -564,10 +571,173 @@ public class MainActivity extends Activity {
             "mnt/sdcard", "mnt/asec", "mnt/obb", "mnt/secure/asec",
             "acct/uid", "dev/cpuctl", "config", "data/app",
             "data/app-private", "data/property", "data/anr",
-            "data/tombstones", "data/system/dropbox"};
+            "data/tombstones", "data/system/dropbox",
+            "dev/log", "sys/power", "sys/android_power",
+            "sys/class/timed_output/vibrator",
+            "sys/class/leds/red", "sys/class/leds/green",
+            "sys/class/leds/blue", "sys/class/leds/lcd-backlight",
+            "sys/class/leds/button-backlight",
+            "sys/class/leds/keyboard-backlight",
+            "sys/class/leds/jogball-backlight",
+            "sys/module/lowmemorykiller/parameters"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
         append("skeleton: guest directories ready (stage 2 set)\n");
+    }
+
+    // Writable /sys nodes stock init.rc chowns/chmods and guest
+    // services open at startup. Missing /sys/power/wake_lock made
+    // mediaserver log "fatal error opening" in the 0.3.4 field;
+    // PowerManagerService in system_server opens the same family.
+    // Plain writable files in the tree: guest writes land here,
+    // no host power state is touched.
+    private void ensureSysFiles() {
+        String[][] files = {
+            {"sys/power/state", "on\n"},
+            {"sys/power/wake_lock", ""},
+            {"sys/power/wake_unlock", ""},
+            {"sys/android_power/state", "wake\n"},
+            {"sys/android_power/request_state", "wake\n"},
+            {"sys/android_power/acquire_full_wake_lock", ""},
+            {"sys/android_power/acquire_partial_wake_lock", ""},
+            {"sys/android_power/release_wake_lock", ""},
+            {"sys/class/timed_output/vibrator/enable", "0\n"},
+            {"sys/class/leds/red/brightness", "0\n"},
+            {"sys/class/leds/green/brightness", "0\n"},
+            {"sys/class/leds/blue/brightness", "0\n"},
+            {"sys/class/leds/lcd-backlight/brightness", "255\n"},
+            {"sys/class/leds/button-backlight/brightness", "0\n"},
+            {"sys/class/leds/keyboard-backlight/brightness", "0\n"},
+            {"sys/class/leds/jogball-backlight/brightness", "0\n"},
+            {"sys/module/lowmemorykiller/parameters/adj",
+                "0,1,2,4,7,15\n"},
+            {"sys/module/lowmemorykiller/parameters/minfree",
+                "2048,3072,4096,6144,7168,8192\n"},
+        };
+        for (int i = 0; i < files.length; i++) {
+            File f = new File(guestRoot(), files[i][0]);
+            try {
+                if (!f.exists()) {
+                    FileOutputStream out = new FileOutputStream(f);
+                    out.write(files[i][1].getBytes(StandardCharsets.UTF_8));
+                    out.close();
+                }
+                f.setWritable(true, false);
+            } catch (Exception e) {
+                append("[sys file " + files[i][0] + ": " + e + "]\n");
+            }
+        }
+        append("skeleton: /sys power/led nodes ready\n");
+    }
+
+    // Guest log buffers are plain files in the tree (SENSES shape:
+    // qemu patch 0011 forces O_APPEND on /dev/log/* so processes
+    // do not overwrite each other). We never created them before
+    // 0.3.5, so every guest Log.* line -- including the exception
+    // stack behind zygote's rc=137 self-kill -- was lost. Create
+    // fresh buffers per start and tail-parse them into the app log.
+    private void ensureGuestLogFiles() {
+        String[] names = {"main", "system", "radio", "events"};
+        File dir = new File(guestRoot(), "dev/log");
+        dir.mkdirs();
+        for (int i = 0; i < names.length; i++) {
+            try {
+                FileOutputStream out =
+                    new FileOutputStream(new File(dir, names[i]), false);
+                out.close();
+            } catch (Exception e) {
+                append("[guest log file " + names[i] + ": " + e + "]\n");
+            }
+        }
+        new File(getFilesDir(), "guest-kill.log").delete();
+        new File(getFilesDir(), "guest-exit.log").delete();
+        append("guest log buffers ready: dev/log/{main,system,radio,events}\n");
+    }
+
+    // Tail one guest log buffer: 2.3 logger_entry records are
+    // {u16 len, u16 pad, i32 pid, i32 tid, i32 sec, i32 nsec}
+    // then len payload bytes {u8 priority, tag\0, msg\0}.
+    private void startGuestLogTail(final String name) {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                File f = new File(guestRoot(), "dev/log/" + name);
+                long off = 0;
+                byte[] pending = new byte[0];
+                String prio = "  VDIWEF";
+                while (propRunning) {
+                    try {
+                        Thread.sleep(600);
+                        if (!f.exists()) continue;
+                        if (f.length() < off) { off = 0; pending = new byte[0]; }
+                        if (f.length() == off) continue;
+                        FileInputStream in = new FileInputStream(f);
+                        in.skip(off);
+                        byte[] chunk = new byte[(int) (f.length() - off)];
+                        int got = 0;
+                        while (got < chunk.length) {
+                            int n = in.read(chunk, got, chunk.length - got);
+                            if (n < 0) break;
+                            got += n;
+                        }
+                        in.close();
+                        off += got;
+                        byte[] buf = new byte[pending.length + got];
+                        System.arraycopy(pending, 0, buf, 0, pending.length);
+                        System.arraycopy(chunk, 0, buf, pending.length, got);
+                        int pos = 0;
+                        while (buf.length - pos >= 20) {
+                            int len = (buf[pos] & 0xff)
+                                | ((buf[pos + 1] & 0xff) << 8);
+                            if (len <= 0 || len > 8192) { pos++; continue; }
+                            if (buf.length - pos < 20 + len) break;
+                            int pid = (buf[pos + 4] & 0xff)
+                                | ((buf[pos + 5] & 0xff) << 8)
+                                | ((buf[pos + 6] & 0xff) << 16)
+                                | ((buf[pos + 7] & 0xff) << 24);
+                            int p = buf[pos + 20] & 0xff;
+                            String payload = new String(buf, pos + 21,
+                                len - 1, StandardCharsets.UTF_8);
+                            String[] parts = payload.split("\0", 2);
+                            String tag = parts.length > 0 ? parts[0] : "";
+                            String msg = parts.length > 1
+                                ? parts[1].replace("\0", "").trim() : "";
+                            append("glog/" + name + " "
+                                + (p < prio.length() ? prio.charAt(p) : '?')
+                                + "/" + tag + " (" + pid + "): " + msg + "\n");
+                            pos += 20 + len;
+                        }
+                        pending = new byte[buf.length - pos];
+                        System.arraycopy(buf, pos, pending, 0, pending.length);
+                    } catch (Exception ignored) {}
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void dumpJournal(String label, String fileName) {
+        try {
+            File f = new File(getFilesDir(), fileName);
+            if (!f.exists() || f.length() == 0) {
+                append(label + ": (empty)\n");
+                return;
+            }
+            BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(f), StandardCharsets.UTF_8));
+            java.util.ArrayList<String> lines =
+                new java.util.ArrayList<String>();
+            String line;
+            while ((line = r.readLine()) != null) lines.add(line);
+            r.close();
+            int from = Math.max(0, lines.size() - 40);
+            append(label + ": last " + (lines.size() - from) + " of "
+                + lines.size() + " lines\n");
+            for (int i = from; i < lines.size(); i++)
+                append(label + ": " + lines.get(i) + "\n");
+        } catch (Exception e) {
+            append("[" + label + " dump: " + e + "]\n");
+        }
     }
 
     private void seedBootProps() {
@@ -750,10 +920,14 @@ public class MainActivity extends Activity {
             append("\n== stage 2 start ==\n");
             setLamp(0xFFF9A825, "starting");
             ensureSkeleton();
+            ensureSysFiles();
+            ensureGuestLogFiles();
             ensureFramebuffer();
             seedBootProps();
             writePropArea();
             if (!propRunning) startPropertyService();
+            startGuestLogTail("main");
+            startGuestLogTail("system");
             startVoldStub();
             startFbPreview();
             String nativeDir = getApplicationInfo().nativeLibraryDir;
@@ -797,6 +971,12 @@ public class MainActivity extends Activity {
                 "/system/bin/mediaserver", null, 1013, 1013, null);
             Thread.sleep(1200);
             append("media alive: " + isAlive(mdProc) + "\n");
+            // Stock order has debuggerd before zygote; without it a
+            // native crash in system_server has nowhere to report.
+            Process ddProc = spawnGuest("debuggerd",
+                "/system/bin/debuggerd", null, 0, 0, null);
+            Thread.sleep(600);
+            append("debuggerd alive: " + isAlive(ddProc) + "\n");
             Process zyProc = spawnGuest("zygote",
                 "/system/bin/app_process",
                 new String[]{"-Xzygote", "/system/bin", "--zygote",
@@ -829,6 +1009,10 @@ public class MainActivity extends Activity {
                 + " fbPx=" + fbNonZeroPx
                 + " services=" + servicesSeen
                 + " -> " + (pass ? "PASS" : "FAIL") + "\n");
+            // Who-killed-whom / exit journals: the rc=137 evidence.
+            Thread.sleep(800);
+            dumpJournal("kill-log", "guest-kill.log");
+            dumpJournal("exit-log", "guest-exit.log");
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
                 pass ? "desktop criteria met" : "stage 2 failed");
             saveLog();
