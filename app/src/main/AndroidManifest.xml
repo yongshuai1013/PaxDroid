@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.yongshuai.paxdroid"
-    android:versionCode="35"
-    android:versionName="0.5.8-stage2">
+    android:versionCode="36"
+    android:versionName="0.5.9-stage2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <application
         android:label="PaxDroid"

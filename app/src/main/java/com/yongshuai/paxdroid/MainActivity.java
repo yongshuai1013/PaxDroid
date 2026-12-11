@@ -1119,8 +1119,20 @@ public class MainActivity extends Activity {
             sockDir.mkdirs();
             File sock = new File(sockDir, "vold");
             if (sock.exists()) sock.delete();
-            final LocalServerSocket srv =
-                new LocalServerSocket(sock.getAbsolutePath());
+            // LocalServerSocket(String) binds the ABSTRACT
+            // namespace, not a filesystem path: guest vold
+            // clients connect to /dev/socket/vold (translated
+            // under guest root) and got ENOENT every retry,
+            // MountService never ready, Watchdog killed
+            // system_server at ~109s (0.5.7 second field).
+            // Bind a FILESYSTEM address explicitly.
+            android.net.LocalSocket bound =
+                new android.net.LocalSocket();
+            bound.bind(new android.net.LocalSocketAddress(
+                sock.getAbsolutePath(),
+                android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+            final LocalServerSocket srv = new LocalServerSocket(
+                bound.getFileDescriptor());
             append("vold stub listening: " + sock.getAbsolutePath() + "\n");
             Thread t = new Thread(new Runnable() {
                 @Override public void run() {
@@ -1130,19 +1142,33 @@ public class MainActivity extends Activity {
                             new Thread(new Runnable() {
                                 @Override public void run() {
                                     try {
-                                        BufferedReader r = new BufferedReader(
-                                            new InputStreamReader(
-                                                c.getInputStream(),
-                                                StandardCharsets.UTF_8));
-                                        String line;
-                                        while ((line = r.readLine()) != null) {
-                                            append("vold-stub cmd: " + line
-                                                + "\n");
-                                            c.getOutputStream().write(
-                                                "200 0 Command okay\n"
-                                                .getBytes(
-                                                    StandardCharsets.UTF_8));
-                                            c.getOutputStream().flush();
+                                        // vold protocol frames
+                                        // commands/responses with
+                                        // NUL, not newline
+                                        // (NativeDaemonConnector).
+                                        java.io.InputStream rin =
+                                            c.getInputStream();
+                                        StringBuilder cmd =
+                                            new StringBuilder();
+                                        int ch;
+                                        while ((ch = rin.read()) >= 0) {
+                                            if (ch == 0 || ch == '\n') {
+                                                if (cmd.length() > 0) {
+                                                    append("vold-stub cmd: "
+                                                        + cmd + "\n");
+                                                    cmd.setLength(0);
+                                                    c.getOutputStream()
+                                                        .write(("200 0 "
+                                                        + "Command okay\0")
+                                                        .getBytes(
+                                                        StandardCharsets
+                                                            .UTF_8));
+                                                    c.getOutputStream()
+                                                        .flush();
+                                                }
+                                            } else {
+                                                cmd.append((char) ch);
+                                            }
                                         }
                                     } catch (Exception ignored) {}
                                     try { c.close(); } catch (Exception e) {}
