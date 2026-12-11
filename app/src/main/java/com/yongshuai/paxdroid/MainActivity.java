@@ -66,17 +66,18 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(10 * den);
         b.setBackground(bg);
         b.setTextColor(color);
-        b.setTextSize(13);
+        b.setTextSize(12);
         b.setPadding(0, 0, 0, 0);
         b.setAllCaps(false);
-        b.setMinHeight((int) (40 * den));
+        b.setMinHeight((int) (34 * den));
+        b.setMinimumHeight((int) (34 * den));
     }
 
     private LinearLayout gridRow(float den, Button a, Button b,
             Button c, Button d) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = (int) (8 * den);
+        int gap = (int) (6 * den);
         row.setPadding(0, gap, 0, 0);
         Button[] bs = {a, b, c, d};
         for (int i = 0; i < bs.length; i++) {
@@ -113,7 +114,7 @@ public class MainActivity extends Activity {
                         : "no tree") + "\n"
                     + "state: " + state + "\n"
                     + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.3.9-stage2");
+                    + "stage: 0.4.0-stage2");
             }
         });
     }
@@ -153,7 +154,7 @@ public class MainActivity extends Activity {
         root.addView(fbView, new android.widget.FrameLayout
             .LayoutParams(-1, -1));
         statusView = new TextView(this);
-        statusView.setTextSize(12);
+        statusView.setTextSize(11);
         statusView.setTypeface(android.graphics.Typeface.MONOSPACE);
         statusView.setTextColor(0xFFCCCCCC);
         statusView.setBackgroundColor(0x66000000);
@@ -168,7 +169,8 @@ public class MainActivity extends Activity {
         // on failure so judgement is always readable.
         logView = new TextView(this);
         logView.setTextIsSelectable(true);
-        logView.setTextSize(12);
+        logView.setTextSize(10);
+        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
         logView.setTextColor(0xFFEEEEEE);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(logView);
@@ -190,8 +192,8 @@ public class MainActivity extends Activity {
         float r = 18 * den;
         sheet.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         panel.setBackground(sheet);
-        panel.setPadding((int) (16 * den), (int) (10 * den),
-            (int) (16 * den), (int) (16 * den));
+        panel.setPadding((int) (12 * den), (int) (8 * den),
+            (int) (12 * den), (int) (12 * den));
         View handle = new View(this);
         android.graphics.drawable.GradientDrawable hd =
             new android.graphics.drawable.GradientDrawable();
@@ -208,7 +210,7 @@ public class MainActivity extends Activity {
         fwRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         final TextView fwStatus = new TextView(this);
         fwStatus.setTextColor(0xFFEEEEEE);
-        fwStatus.setTextSize(14);
+        fwStatus.setTextSize(13);
         File sm0 = new File(guestRoot(),
             "system/bin/servicemanager");
         fwStatus.setText(sm0.exists()
@@ -236,8 +238,8 @@ public class MainActivity extends Activity {
         Button full = new Button(this);
         full.setText("Fullscreen");
         stylePanelButton(full, 0xFF64D2FF, den);
-        panel.addView(gridRow(den, start, stop, logs, copy));
-        panel.addView(gridRow(den, full, null, null, null));
+        panel.addView(gridRow(den, start, stop, logs, full));
+        panel.addView(gridRow(den, copy, null, null, null));
         panelView = panel;
         panel.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams plp =
@@ -308,13 +310,15 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 panelView.setVisibility(View.GONE);
                 logScroll.setVisibility(View.GONE);
+                statusView.setVisibility(View.VISIBLE);
             }
         });
         logs.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 panelView.setVisibility(View.GONE);
-                logScroll.setVisibility(logScroll.getVisibility()
-                    == View.VISIBLE ? View.GONE : View.VISIBLE);
+                boolean show = logScroll.getVisibility() != View.VISIBLE;
+                logScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+                statusView.setVisibility(show ? View.GONE : View.VISIBLE);
             }
         });
         full.setOnClickListener(new View.OnClickListener() {
@@ -354,7 +358,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.9-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.0-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -407,7 +411,8 @@ public class MainActivity extends Activity {
                         && (why.contains("failed")
                             || why.contains("exception")
                             || why.contains("exited")))
-                    logScroll.setVisibility(View.VISIBLE);
+                    { logScroll.setVisibility(View.VISIBLE);
+                      statusView.setVisibility(View.GONE); }
             }
         });
     }
@@ -799,9 +804,16 @@ public class MainActivity extends Activity {
         append("guest log buffers ready: dev/log/{main,system,radio,events}\n");
     }
 
-    // Tail one guest log buffer: 2.3 logger_entry records are
-    // {u16 len, u16 pad, i32 pid, i32 tid, i32 sec, i32 nsec}
-    // then len payload bytes {u8 priority, tag\0, msg\0}.
+    // Tail one guest log buffer. The guest writes raw liblog
+    // payloads {u8 priority, tag\0, msg\0} back to back: the
+    // 20-byte logger_entry header is added by the kernel logger
+    // driver on READ, it is not in the file. Parsing the file
+    // as headed records (0.3.5-0.3.9) garbled or dropped every
+    // real record. Parse payload framing instead, resyncing
+    // byte-by-byte on a torn/interleaved write: a record starts
+    // at a priority byte 2..7 followed by a printable tag and
+    // NUL, then msg up to NUL (msg may contain newlines, e.g.
+    // exception stacks, kept whole).
     private void startGuestLogTail(final String name) {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
@@ -830,51 +842,44 @@ public class MainActivity extends Activity {
                         System.arraycopy(pending, 0, buf, 0, pending.length);
                         System.arraycopy(chunk, 0, buf, pending.length, got);
                         int pos = 0;
-                        while (buf.length - pos >= 20) {
-                            int len = (buf[pos] & 0xff)
-                                | ((buf[pos + 1] & 0xff) << 8);
-                            int pad = (buf[pos + 2] & 0xff)
-                                | ((buf[pos + 3] & 0xff) << 8);
-                            if (len < 3 || len > 8192 || pad != 0) {
+                        while (pos < buf.length) {
+                            int pr = buf[pos] & 0xff;
+                            if (pr < 2 || pr > 7) { pos++; continue; }
+                            int tagEnd = -1;
+                            for (int i = pos + 1;
+                                    i < buf.length && i < pos + 64; i++) {
+                                if (buf[i] == 0) { tagEnd = i; break; }
+                                if (buf[i] < 0x20 || buf[i] == 0x7f) break;
+                            }
+                            if (tagEnd <= pos + 1) {
+                                // Incomplete tail vs garbage: if the
+                                // bytes so far are a plausible tag
+                                // prefix reaching buffer end, wait.
+                                boolean prefix = buf.length - pos < 64;
+                                for (int i = pos + 1; prefix
+                                        && i < buf.length; i++)
+                                    if (buf[i] < 0x20 || buf[i] == 0x7f)
+                                        prefix = false;
+                                if (prefix) break;
                                 pos++; continue;
                             }
-                            if (buf.length - pos < 20 + len) break;
-                            // Validate record shape before trusting it:
-                            // concurrent O_APPEND writers can interleave
-                            // and a torn record must resync byte-by-byte
-                            // instead of printing garbled tag/pid (0.3.7).
-                            int pr = buf[pos + 20] & 0xff;
-                            boolean shape = pr >= 2 && pr <= 7;
-                            int nul = -1;
-                            if (shape) {
-                                for (int i = pos + 21;
-                                        i < pos + 20 + len; i++) {
-                                    if (buf[i] == 0) { nul = i; break; }
-                                    if (buf[i] < 0x20 || buf[i] == 0x7f) {
-                                        shape = false; break;
-                                    }
-                                }
-                                if (nul <= pos + 21) shape = false;
+                            int msgEnd = -1;
+                            for (int i = tagEnd + 1; i < buf.length; i++)
+                                if (buf[i] == 0) { msgEnd = i; break; }
+                            if (msgEnd < 0) {
+                                if (buf.length - pos > 16384) { pos++; continue; }
+                                break; // wait for rest of record
                             }
-                            if (!shape) { pos++; continue; }
-                            int pid = (buf[pos + 4] & 0xff)
-                                | ((buf[pos + 5] & 0xff) << 8)
-                                | ((buf[pos + 6] & 0xff) << 16)
-                                | ((buf[pos + 7] & 0xff) << 24);
-                            int p = buf[pos + 20] & 0xff;
-                            String payload = new String(buf, pos + 21,
-                                len - 1, StandardCharsets.UTF_8);
-                            String[] parts = payload.split("\0", 2);
-                            String tag = parts.length > 0 ? parts[0] : "";
-                            String msg = parts.length > 1
-                                ? parts[1].replace("\0", "")
-                                    .replaceAll("[\\x00-\\x08\\x0b\\x0c"
-                                        + "\\x0e-\\x1f\\x7f]", "")
-                                    .trim() : "";
+                            String tag = new String(buf, pos + 1,
+                                tagEnd - pos - 1, StandardCharsets.UTF_8);
+                            String msg = new String(buf, tagEnd + 1,
+                                msgEnd - tagEnd - 1, StandardCharsets.UTF_8)
+                                .replaceAll("[\\x00-\\x08\\x0b\\x0c"
+                                    + "\\x0e-\\x1f\\x7f]", "").trim();
                             append("glog/" + name + " "
-                                + (p < prio.length() ? prio.charAt(p) : '?')
-                                + "/" + tag + " (" + pid + "): " + msg + "\n");
-                            pos += 20 + len;
+                                + prio.charAt(pr) + "/" + tag
+                                + ": " + msg + "\n");
+                            pos = msgEnd + 1;
                         }
                         pending = new byte[buf.length - pos];
                         System.arraycopy(buf, pos, pending, 0, pending.length);

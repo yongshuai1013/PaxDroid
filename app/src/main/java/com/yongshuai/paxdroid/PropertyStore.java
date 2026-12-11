@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Comparator;
 import java.util.TreeMap;
 
 /**
@@ -87,7 +88,20 @@ public final class PropertyStore {
 
     private static final class Node {
         final String segment;
-        final TreeMap<String, Node> children = new TreeMap<String, Node>();
+        // bionic find_bt orders siblings by (namelen, memcmp),
+        // NOT plain lexicographic. A lexicographic BST leaves
+        // most properties unreachable (69/72 in the soju set,
+        // incl. ro.build.version.sdk -> Build.SDK_INT parse
+        // NumberFormatException inside AMS <clinit>, and
+        // ro.sf.lcd_density reading as undefined in the field).
+        final TreeMap<String, Node> children =
+            new TreeMap<String, Node>(new Comparator<String>() {
+                @Override public int compare(String a, String b) {
+                    if (a.length() != b.length())
+                        return a.length() - b.length();
+                    return a.compareTo(b);
+                }
+            });
         String fullName;      // non-null if a property ends at this node
         int offset, propOffset, leftOffset, rightOffset, childrenOffset;
         Node(String segment) { this.segment = segment; }
