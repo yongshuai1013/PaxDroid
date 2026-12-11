@@ -87,9 +87,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         if (getActionBar() != null) getActionBar().hide();
         float den = getResources().getDisplayMetrics().density;
-        // Simple functional shell (user 2026-12-11: drop the
-        // SENSES-shaped imitation UI): title + lamp dot, guest
-        // frame, plain button rows, log area. Real actions only.
+        // Simple functional shell, Android 4.4 KitKat Holo
+        // dark style (user 2026-12-11, same as ipaloader):
+        // Theme.Holo gives Holo buttons/typography; holo-blue
+        // divider under the title row. Desktop first, layout
+        // not fussed over. Real actions only.
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF000000);
@@ -120,6 +122,10 @@ public class MainActivity extends Activity {
         stlp.leftMargin = dot;
         titleRow.addView(statusView, stlp);
         root.addView(titleRow);
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFF33B5E5);
+        root.addView(divider, new LinearLayout.LayoutParams(
+            -1, Math.max(1, (int) (2 * den))));
         fbView = new ImageView(this);
         fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         fbView.setBackgroundColor(0xFF000000);
