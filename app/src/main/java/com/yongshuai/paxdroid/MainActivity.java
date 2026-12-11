@@ -1849,6 +1849,7 @@ public class MainActivity extends Activity {
     private void ensureSysFiles() {
         String[][] files = {
             {"sys/power/state", "on\n"},
+            {"sys/power/wake", "awake\n"},
             {"sys/power/wake_lock", ""},
             {"sys/power/wake_unlock", ""},
             {"sys/class/power_supply/battery/status", "Discharging\n"},
@@ -1898,6 +1899,33 @@ public class MainActivity extends Activity {
                 f.setWritable(true, false);
             } catch (Exception e) {
                 append("[sys file " + files[i][0] + ": " + e + "]\n");
+            }
+        }
+        // Power state nodes reset every start: guest sleep
+        // writes "mem" into sys/power/state (plain file in
+        // tree), and the persisted tree kept it, so the next
+        // boot/wake read a sleeping state (wake flips stalled
+        // 0.7.2-0.7.9). SENSES shape: /sys/power/wake answers
+        // "awake", wait_for_fb_wake answers "awake" at once,
+        // wait_for_fb_sleep blocks (qemu guest_fs fbwait).
+        String[][] powerReset = {
+            {"sys/power/state", "on\n"},
+            {"sys/power/wake", "awake\n"},
+            {"sys/android_power/state", "wake\n"},
+            {"sys/android_power/request_state", "wake\n"},
+        };
+        for (int i = 0; i < powerReset.length; i++) {
+            File f = new File(guestRoot(), powerReset[i][0]);
+            try {
+                f.getParentFile().mkdirs();
+                FileOutputStream out = new FileOutputStream(f);
+                out.write(powerReset[i][1]
+                    .getBytes(StandardCharsets.UTF_8));
+                out.close();
+                f.setWritable(true, false);
+            } catch (Exception e) {
+                append("[power reset " + powerReset[i][0]
+                    + ": " + e + "]\n");
             }
         }
         // wait_for_fb_* must NOT exist as plain files: qemu
