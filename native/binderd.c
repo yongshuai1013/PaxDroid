@@ -21,7 +21,8 @@
 // HELLO / SET_CTX_MGR 的回覆 shim 直接讀（不經 SB_WAIT），故直送。
 //
 // 已知簡化（段 1 範圍外，見檔尾註）：無 refcount 計帳、無
-// BR_SPAWN_LOOPER、無 async one-way 逐 node 序列化、handle 不回收。
+// BR_SPAWN_LOOPER、handle 不回收。async one-way 逐 node 序列化
+// 已實作（第十五輪，見 Node.async_* 與 async_release）。
 
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE 1
@@ -118,6 +119,9 @@ struct Frame;
 
 struct Msg {
     struct Frame *frame;    // 同步交易回指（領走時記 delivered）
+    struct Node *async_node; // one-way 目標 node（序列化用，否則 NULL）
+    uint32_t async_gen;     // 該 node 第幾筆 one-way（防 stale DONE）
+    uint32_t async_code;    // one-way code（log 用）
     struct Msg *next;
     uint16_t type;
     uint8_t *body;
@@ -135,6 +139,15 @@ struct Node {
     uint64_t ptr, cookie;
     int dead;
     struct Node *next;
+    // one-way 序列化（真驅動 node->async_todo）：同一 node 同時只
+    // 交付一筆，領走者以 SB_ASYNC_DONE（BC_FREE_BUFFER）放行下一筆。
+    // 缺了它，AMS 連發的 scheduleBindApplication 會被
+    // scheduleLaunchActivity/CreateService 超車，mInstrumentation
+    // 尚 null 就 NPE（0.5.5 場 Launcher/SystemUI 雙死）。
+    struct Queue async_q;   // 等放行的 one-way
+    int async_busy;         // 已交付一筆、未 DONE
+    uint32_t async_gen;     // 已交付筆數（generation）
+    long async_since;       // 交付到連線時刻（保險絲，0=未交付）
 };
 
 struct Proc {
@@ -168,6 +181,8 @@ struct Conn {
     int in_nfds;
     struct Queue dq;                // directed 佇列
     struct Queue out;               // 已交付、待送出
+    struct Node *async_node;        // 本連線領走的 one-way node 槽
+    uint32_t async_gen;             // 槽內 generation（DONE 對版用）
     struct Conn *next;
 };
 
@@ -371,6 +386,11 @@ static int conn_deliver_one(struct Conn *c)
     // reply 只能猜最新 frame，多筆同步交易並行就送錯等待者
     // （0.5.4 場 Parcel 介面錯配 IActivityManager/ISurfaceComposer）。
     if (m->frame) m->frame->delivered = c;
+    if (m->async_node) {
+        c->async_node = m->async_node;
+        c->async_gen = m->async_gen;
+        m->async_node->async_since = (long)time(NULL);
+    }
     q_push(&c->out, m);
     conn_flush(c);
     return 1;
@@ -404,6 +424,11 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
         if (c->proc == p && !c->is_pump && !c->closing &&
             c->waiting && !c->dq.head) {
             c->waiting = 0;
+            if (m->async_node) {
+                c->async_node = m->async_node;
+                c->async_gen = m->async_gen;
+                m->async_node->async_since = (long)time(NULL);
+            }
             q_push(&c->out, m);
             conn_flush(c);
             return c;
@@ -413,6 +438,43 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
     q_push(&p->q, m);
     if (was_empty) pump_notify(p);  // 佇列空->有工作才通知，避免灌爆
     return NULL;
+}
+
+// one-way 交付：node 忙或已有排隊者就排隊，否則標忙後投遞。
+static void async_submit(struct Node *node, struct Msg *m, uint32_t code)
+{
+    m->async_node = node;
+    m->async_code = code;
+    if (node->async_busy || node->async_q.head) {
+        q_push(&node->async_q, m);
+        blog_(node->owner->pid,
+              "ASYNC queued code=%u (node busy, one-way serialized)",
+              code);
+        return;
+    }
+    node->async_busy = 1;
+    m->async_gen = ++node->async_gen;
+    node->async_since = 0;
+    enqueue_proc(node->owner, m);
+}
+
+// 放行 node 的下一筆 one-way（SB_ASYNC_DONE / 保險絲 / 連線拆除）。
+static void async_release(struct Node *node, const char *why)
+{
+    node->async_busy = 0;
+    node->async_since = 0;
+    struct Msg *m = q_pop(&node->async_q);
+    blog_(node->owner->pid, "ASYNC release (%s) next=%s", why,
+          m ? "yes" : "no");
+    if (!m) return;
+    if (node->owner->dead || node->dead) { msg_free(m); 
+        // 後續排隊者一併丟棄
+        q_clear(&node->async_q);
+        return;
+    }
+    node->async_busy = 1;
+    m->async_gen = ++node->async_gen;
+    enqueue_proc(node->owner, m);
 }
 
 // -------------------------------------------------------- proc / node
@@ -782,7 +844,7 @@ static void handle_txn(struct Conn *c, int is_reply,
         g_frames = f;
         f->delivered = enqueue_proc(recipient, m);
     } else {
-        enqueue_proc(recipient, m);
+        async_submit(target, m, t.code);
     }
     enqueue_directed(c, msg_new(SB_R_ACK, NULL, 0, NULL, 0));
 }
@@ -796,7 +858,12 @@ static void proc_died(struct Proc *p)
     blog_(p->pid, "DEATH process died");
     q_clear(&p->q);
     for (struct Node *n = g_nodes; n; n = n->next)
-        if (n->owner == p) n->dead = 1;
+        if (n->owner == p) {
+            n->dead = 1;
+            n->async_busy = 0;
+            n->async_since = 0;
+            q_clear(&n->async_q);
+        }
     if (g_ctx_node && g_ctx_node->owner == p) {
         blog_(p->pid, "DEATH context manager cleared");
         g_ctx_node = NULL;
@@ -861,6 +928,9 @@ static void conn_teardown(struct Conn *c)
     }
     for (struct DeathReg *d = g_deaths; d; d = d->next)
         if (d->conn == c) d->conn = NULL;
+    if (c->async_node && c->async_node->async_busy &&
+        c->async_gen == c->async_node->async_gen)
+        async_release(c->async_node, "conn closed");
     q_clear(&c->dq);
     q_clear(&c->out);
     for (int i = 0; i < c->in_nfds; i++)
@@ -987,7 +1057,16 @@ static void handle_msg(struct Conn *c, uint16_t type,
         break;
     }
     case SB_ASYNC_DONE:
-        blog_(p->pid, "ASYNC_DONE");
+        if (c->async_node && c->async_node->async_busy &&
+            c->async_gen == c->async_node->async_gen) {
+            struct Node *node = c->async_node;
+            c->async_node = NULL;
+            blog_(p->pid, "ASYNC_DONE");
+            async_release(node, "done");
+        } else {
+            blog_(p->pid, "ASYNC_DONE (stale/no slot, ignored)");
+            c->async_node = NULL;
+        }
         break;
     case SB_DEAD_DONE: {
         uint64_t cookie = 0;
@@ -1201,7 +1280,7 @@ int main(int argc, char **argv)
             pf[i].revents = 0;
             pc[i] = c;
         }
-        int r = poll(pf, (nfds_t)(nconn + 1), -1);
+        int r = poll(pf, (nfds_t)(nconn + 1), 500);
         if (r < 0) {
             free(pf);
             free(pc);
@@ -1233,6 +1312,16 @@ int main(int argc, char **argv)
         }
         free(pf);
         free(pc);
+        // 保險絲：one-way 交付後 5 秒未 DONE（buffer 被別線程釋放、
+        // DONE 遺失等）強制放行，避免 node 永鎖；generation 已換，
+        // 之後遲到的 DONE 會被 stale 檢查擋下。
+        {
+            long now = (long)time(NULL);
+            for (struct Node *n = g_nodes; n; n = n->next)
+                if (n->async_busy && n->async_since &&
+                    now - n->async_since >= 5 && n->async_q.head)
+                    async_release(n, "fuse 5s");
+        }
         sweep_closing();
     }
 }
@@ -1243,8 +1332,8 @@ int main(int argc, char **argv)
 //   與新 Proc 區分）。客體物件壽命靠客體自己的強引用維持。
 // - 無 BR_SPAWN_LOOPER：SET_MAX_THREADS/LOOPER 只記錄；工作靠現有
 //   waiting 執行緒與 pump 喚醒主執行緒領取。
-// - 無 async one-way 逐 node 序列化（SB_ASYNC_DONE 只記 log）：
-//   one-way 直接進 recipient generic 佇列 FIFO。
+// - async one-way 逐 node 序列化已實作（第十五輪）：SB_ASYNC_DONE
+//   放行下一筆，5 秒保險絲防 DONE 遺失永鎖。
 // - directed 訊息不觸發 pump 通知（領取者本來就會 SB_WAIT）；
 //   generic 佇列空->有工作時才通知 pump 一次，後續靠 SB_F_MORE。
 // - process 死亡以「全連線（含 pump）斷開」判定。
