@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private volatile long fbFrames;
     private volatile boolean fbPreviewRunning;
     private volatile boolean fbHasGoodFrame;
+    private volatile boolean screenOff;
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
 
@@ -1099,6 +1100,36 @@ public class MainActivity extends Activity {
     }
 
 
+    // 0.7.0 field: EventHub fell back to qwerty.kl (no
+    // guest-touch.kl in image), which lacks 172 HOME and
+    // marks POWER WAKE-only. Seed the device's own layout
+    // so every bridge key maps, POWER included.
+    private void ensureGuestKeylayout() {
+        try {
+            File f = new File(guestRoot(),
+                "system/usr/keylayout/guest-touch.kl");
+            String kl = "key 158 BACK WAKE_DROPPED\n"
+                + "key 172 HOME WAKE\n"
+                + "key 102 HOME WAKE\n"
+                + "key 139 MENU WAKE_DROPPED\n"
+                + "key 217 SEARCH WAKE_DROPPED\n"
+                + "key 114 VOLUME_DOWN WAKE\n"
+                + "key 115 VOLUME_UP WAKE\n"
+                + "key 116 POWER WAKE\n";
+            if (f.isFile() && f.length() == kl.length()) {
+                append("taming: guest-touch.kl already seeded\n");
+                return;
+            }
+            f.getParentFile().mkdirs();
+            FileOutputStream out = new FileOutputStream(f);
+            out.write(kl.getBytes(StandardCharsets.UTF_8));
+            out.close();
+            append("taming: seeded guest-touch.kl\n");
+        } catch (Exception e) {
+            append("[taming guest-touch.kl failed: " + e + "]\n");
+        }
+    }
+
     // 0.6.5 field: WallpaperService no longer reports Unknown
     // component and one full frame draws (nz0=367045 at flips=16,
     // static wallpaper + status bar), then both pages fall back
@@ -1955,11 +1986,13 @@ public class MainActivity extends Activity {
                         if (nz[show] != fbNonZeroPx) fbFrames++;
                         fbNonZeroPx = nz[show];
                         if (nz[show] > 10000) fbHasGoodFrame = true;
+                        if (screenOff) continue;
                         final Bitmap bmp = Bitmap.createBitmap(px, 480, 800,
                             Bitmap.Config.ARGB_8888);
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                fbView.setImageBitmap(bmp);
+                                if (!screenOff)
+                                    fbView.setImageBitmap(bmp);
                             }
                         });
                     } catch (Exception ignored) {}
@@ -2032,6 +2065,7 @@ public class MainActivity extends Activity {
             ensureNoLiveWallpaper();
             ensureFreshGuestData();
             ensureStaticWallpaper();
+            ensureGuestKeylayout();
             ensureUnparkStormApps();
             ensureLauncherAllApps2D();
             ensureNoBluetoothFeature();
