@@ -181,6 +181,7 @@ public class MainActivity extends Activity {
                 boolean show = logScroll.getVisibility() != View.VISIBLE;
                 logScroll.setVisibility(show ? View.VISIBLE : View.GONE);
                 fbView.setVisibility(show ? View.GONE : View.VISIBLE);
+                if (show) scheduleLogRender();
             }
         });
         download.setOnClickListener(new View.OnClickListener() {
@@ -388,11 +389,33 @@ public class MainActivity extends Activity {
                 || s.contains("sys.boot_completed=1"))
             sawBootCompleted = true;
         synchronized (log) { log.append(s); }
-        runOnUiThread(new Runnable() {
-            @Override public void run() {
+        scheduleLogRender();
+    }
+
+    // Log rendering is coalesced to at most 4x/s and skipped
+    // while the log pane is hidden. Rendering every line with a
+    // full-text setText flooded the UI queue mid-boot (thousands
+    // of binderd/glog lines, ~200KB text): buttons starved and
+    // the shell looked frozen (user field report 2026-12-11).
+    // Orchestration already runs on a background thread; Stop
+    // stays responsive because the UI queue now stays short.
+    private final android.os.Handler uiHandler =
+        new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile boolean logRenderPending;
+    private final Runnable logRender = new Runnable() {
+        @Override public void run() {
+            logRenderPending = false;
+            if (logScroll != null
+                    && logScroll.getVisibility() == View.VISIBLE) {
                 synchronized (log) { logView.setText(log.toString()); }
             }
-        });
+        }
+    };
+
+    private void scheduleLogRender() {
+        if (logRenderPending) return;
+        logRenderPending = true;
+        uiHandler.postDelayed(logRender, 250);
     }
 
     private void saveLog() {
