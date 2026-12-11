@@ -145,3 +145,16 @@ to .parked (nothing deleted, reversible), so HOME goes straight
 to Launcher2. Already-imported trees are tamed at start, no
 re-import needed. Stage 2 green criteria unchanged:
 boot_completed + fb non-zero pixels > 10000 + zygote alive.
+
+## SENSES-shaped panel refinement (0.3.7)
+
+Layout close to the SENSES shape, written from scratch (no
+assets, branding, or font files): black guest surface, small
+status line top-left, bottom bar with back glyph, center
+PaxDroid name with the lamp dot at its right, home glyph;
+tapping the center pops a dark rounded bottom sheet with a
+drag handle, a Firmware row with purple Firmware action, and
+a grid of dark-gray rounded buttons with colored labels
+(Start green, Stop red, Logs orange, Copy log, Fullscreen).
+Only implemented actions appear; Power/Install APK/Reset/
+Settings are not shown until they are real.

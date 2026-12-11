@@ -58,13 +58,55 @@ public class MainActivity extends Activity {
     private View logScroll;
     private View bottomBar;
 
+    // Dark-gray rounded panel button with a colored label.
+    private void stylePanelButton(Button b, int color, float den) {
+        android.graphics.drawable.GradientDrawable bg =
+            new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFF2C2C2E);
+        bg.setCornerRadius(12 * den);
+        b.setBackground(bg);
+        b.setTextColor(color);
+        b.setTextSize(15);
+        b.setAllCaps(false);
+        b.setMinHeight((int) (52 * den));
+    }
+
+    private LinearLayout gridRow(float den, Button a, Button b,
+            Button c) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        int gap = (int) (10 * den);
+        row.setPadding(0, gap, 0, 0);
+        Button[] bs = {a, b, c};
+        for (int i = 0; i < bs.length; i++) {
+            if (bs[i] == null) {
+                row.addView(new View(this),
+                    new LinearLayout.LayoutParams(0, 1, 1f));
+                continue;
+            }
+            LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i > 0) lp.leftMargin = gap;
+            row.addView(bs[i], lp);
+        }
+        return row;
+    }
+
+    private void styleBarIcon(Button b, float den) {
+        b.setBackgroundColor(0x00000000);
+        b.setTextColor(0xFFFFFFFF);
+        b.setTextSize(26);
+        b.setMinWidth((int) (64 * den));
+        b.setMinHeight((int) (56 * den));
+    }
+
     private void setStatus(final String state) {
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 long freeMb = Runtime.getRuntime().freeMemory()
                     / (1024 * 1024);
                 statusView.setText("stage2 / " + state
-                    + " / 0.3.6-stage2 / free " + freeMb + "MB");
+                    + " / 0.3.7-stage2 / free " + freeMb + "MB");
             }
         });
     }
@@ -112,35 +154,66 @@ public class MainActivity extends Activity {
             new android.widget.FrameLayout.LayoutParams(-1, -1);
         llp.bottomMargin = (int) (56 * den);
         root.addView(scroll, llp);
-        // Expandable panel (bottom sheet shape).
+        // Expandable panel (bottom sheet shape): dark rounded
+        // sheet, drag handle, firmware row with purple action,
+        // grid of dark-gray rounded buttons with colored labels.
+        // Shape/colors written from scratch; real actions only.
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xFF222222);
-        panel.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable sheet =
+            new android.graphics.drawable.GradientDrawable();
+        sheet.setColor(0xFF1C1C1E);
+        float r = 18 * den;
+        sheet.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        panel.setBackground(sheet);
+        panel.setPadding((int) (16 * den), (int) (10 * den),
+            (int) (16 * den), (int) (16 * den));
+        View handle = new View(this);
+        android.graphics.drawable.GradientDrawable hd =
+            new android.graphics.drawable.GradientDrawable();
+        hd.setColor(0xFF48484A);
+        hd.setCornerRadius(2 * den);
+        handle.setBackground(hd);
+        LinearLayout.LayoutParams hlp = new LinearLayout
+            .LayoutParams((int) (40 * den), (int) (4 * den));
+        hlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = (int) (12 * den);
+        panel.addView(handle, hlp);
+        LinearLayout fwRow = new LinearLayout(this);
+        fwRow.setOrientation(LinearLayout.HORIZONTAL);
+        fwRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         final TextView fwStatus = new TextView(this);
         fwStatus.setTextColor(0xFFEEEEEE);
-        fwStatus.setTextSize(13);
+        fwStatus.setTextSize(14);
         File sm0 = new File(guestRoot(),
             "system/bin/servicemanager");
         fwStatus.setText(sm0.exists()
-            ? "Firmware: imported (soju 2.3.6 tree present)"
-            : "Firmware: none imported yet");
-        panel.addView(fwStatus);
+            ? "Firmware: soju 2.3.6 imported"
+            : "Firmware: none imported");
         Button imp = new Button(this);
-        imp.setText("Firmware: import stock factory zip");
+        imp.setText("Firmware");
+        stylePanelButton(imp, 0xFFBF5AF2, den);
+        fwRow.addView(fwStatus, new LinearLayout.LayoutParams(
+            0, -2, 1f));
+        fwRow.addView(imp);
+        panel.addView(fwRow);
         Button start = new Button(this);
-        start.setText("Start (stage 2: zygote -> desktop)");
+        start.setText("Start");
+        stylePanelButton(start, 0xFF30D158, den);
         Button stop = new Button(this);
-        stop.setText("Stop guest");
+        stop.setText("Stop");
+        stylePanelButton(stop, 0xFFFF453A, den);
+        Button logs = new Button(this);
+        logs.setText("Logs");
+        stylePanelButton(logs, 0xFFFF9F0A, den);
         Button copy = new Button(this);
         copy.setText("Copy log");
+        stylePanelButton(copy, 0xFFEEEEEE, den);
         Button full = new Button(this);
-        full.setText("Fullscreen: hide/show bars");
-        panel.addView(imp);
-        panel.addView(start);
-        panel.addView(stop);
-        panel.addView(copy);
-        panel.addView(full);
+        full.setText("Fullscreen");
+        stylePanelButton(full, 0xFF64D2FF, den);
+        panel.addView(gridRow(den, start, stop, logs));
+        panel.addView(gridRow(den, copy, full, null));
         panelView = panel;
         panel.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams plp =
@@ -148,21 +221,27 @@ public class MainActivity extends Activity {
         plp.gravity = android.view.Gravity.BOTTOM;
         plp.bottomMargin = (int) (56 * den);
         root.addView(panel, plp);
-        // Bottom control bar: Menu | PaxDroid + lamp | Log.
+        // Bottom control bar: back icon | PaxDroid + lamp at
+        // its right | home icon. Icons are text glyphs drawn
+        // by the platform font; no bundled assets.
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(0xFF1A1A1A);
+        bar.setBackgroundColor(0xFF000000);
         bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button logBtn = new Button(this);
-        logBtn.setText("Log");
+        logBtn.setText("\u2039");
+        logBtn.setContentDescription("Back: close panel and log");
+        styleBarIcon(logBtn, den);
         Button fullBtn = new Button(this);
-        fullBtn.setText("Full");
+        fullBtn.setText("\u2302");
+        fullBtn.setContentDescription("Home: open menu panel");
+        styleBarIcon(fullBtn, den);
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.HORIZONTAL);
         center.setGravity(android.view.Gravity.CENTER);
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(17);
+        title.setTextSize(19);
         title.setTextColor(0xFFFFFFFF);
         lampView = new View(this);
         int dot = (int) (12 * den);
@@ -197,15 +276,18 @@ public class MainActivity extends Activity {
         });
         fullBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                int vis = statusView.getVisibility() == View.VISIBLE
-                    ? View.GONE : View.VISIBLE;
-                statusView.setVisibility(vis);
-                panelView.setVisibility(View.GONE);
-                logScroll.setVisibility(View.GONE);
+                panelView.setVisibility(View.VISIBLE);
             }
         });
         logBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                panelView.setVisibility(View.GONE);
+                logScroll.setVisibility(View.GONE);
+            }
+        });
+        logs.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                panelView.setVisibility(View.GONE);
                 logScroll.setVisibility(logScroll.getVisibility()
                     == View.VISIBLE ? View.GONE : View.VISIBLE);
             }
@@ -247,7 +329,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.6-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.7-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
