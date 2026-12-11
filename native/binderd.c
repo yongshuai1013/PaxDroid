@@ -469,11 +469,14 @@ static int conn_deliver_one(struct Conn *c)
         c->async_gen = m->async_gen;
         m->async_node->async_since = (long)time(NULL);
     }
+    uint16_t type = m->type;  // conn_flush 送完即 msg_free，不可事後讀 m
     q_push(&c->out, m);
     conn_flush(c);
     // AE deliver() 形狀：工作交付給 looper 且無 ready thread 時
     // 要求再開一條（requested 未清不重發，started 上限 max）。
-    if (m->type == SB_R_TRANSACTION && c->proc) maybe_spawn(c->proc);
+    // 0.6.0 場此處事後讀 m->type 是 use-after-free：media 三筆
+    // ADD_SERVICE 後 binderd rc=139，sm 隨之退出、services=4。
+    if (type == SB_R_TRANSACTION && c->proc) maybe_spawn(c->proc);
     return 1;
 }
 
@@ -515,9 +518,10 @@ static struct Conn *enqueue_proc(struct Proc *p, struct Msg *m)
                 c->async_gen = m->async_gen;
                 m->async_node->async_since = (long)time(NULL);
             }
+            uint16_t type = m->type;  // flush 後 m 已釋放（同上 UAF）
             q_push(&c->out, m);
             conn_flush(c);
-            if (m->type == SB_R_TRANSACTION) maybe_spawn(p);
+            if (type == SB_R_TRANSACTION) maybe_spawn(p);
             return c;
         }
     }
