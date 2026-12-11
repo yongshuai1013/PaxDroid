@@ -108,9 +108,13 @@ debug key: uninstall that once before installing 0.2.1-stage1.
 
 ## Status lamp
 
-A small dot right of the PaxDroid title. Red = guest not running
+A small dot in the top action bar, right of the PaxDroid app
+name. Red = guest not running
 or failed, yellow = starting, green = guest boot criteria met.
 Stage 2 criteria: boot_completed property seen, a nonzero
 framebuffer frame (fbPx > 10000), and zygote still alive. The
 lamp is bound to the real criteria and drops back to red if a
 guest process exits.
+
+There is no options/overflow menu: every action (import, start,
+stop, copy log) is a button in the content area.

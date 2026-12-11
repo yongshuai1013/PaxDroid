@@ -58,13 +58,17 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        // Lamp lives in the top action bar, right of the app
+        // name: small presence dot, Husk home avatar style
+        // (filled circle with a light stroke). The content
+        // area carries no second title row.
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("PaxDroid");
         title.setTextSize(20);
-        // Presence dot, Husk home avatar style: small filled
-        // circle with a light stroke, right of the title name.
+        title.setTextColor(0xFFFFFFFF);
         lampView = new View(this);
         int dot = (int) (12 * getResources().getDisplayMetrics().density);
         LinearLayout.LayoutParams lp =
@@ -75,10 +79,22 @@ public class MainActivity extends Activity {
         setLampDrawable(0xFFD32F2F);
         titleRow.addView(title);
         titleRow.addView(lampView);
+        android.app.ActionBar bar = getActionBar();
+        if (bar != null) {
+            bar.setDisplayShowTitleEnabled(false);
+            bar.setDisplayShowCustomEnabled(true);
+            bar.setCustomView(titleRow,
+                new android.app.ActionBar.LayoutParams(
+                    android.app.ActionBar.LayoutParams.WRAP_CONTENT,
+                    android.app.ActionBar.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.CENTER_VERTICAL
+                        | android.view.Gravity.START));
+        } else {
+            root.addView(titleRow);
+        }
         TextView ver = new TextView(this);
-        ver.setText("0.3.0-stage2");
+        ver.setText("0.3.1-stage2");
         ver.setTextSize(12);
-        root.addView(titleRow);
         root.addView(ver);
         Button imp = new Button(this);
         imp.setText("Import firmware");
@@ -131,7 +147,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.3.0-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.3.1-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
