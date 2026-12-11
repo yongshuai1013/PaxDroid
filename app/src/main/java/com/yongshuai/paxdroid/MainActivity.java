@@ -56,6 +56,14 @@ public class MainActivity extends Activity {
     private PropertyStore props = new PropertyStore();
     private volatile boolean propRunning;
     private LocalServerSocket propServer;
+    // vold stub sockets MUST stay referenced: the bound
+    // LocalSocket owns the fd LocalServerSocket wraps; if it
+    // is only a local, GC finalizes it and closes the fd,
+    // accept() dies with Socket closed before system_server
+    // connects (0.5.11 field: vold stub closed ~10s in,
+    // MountService never ready, Watchdog kill t~100s).
+    private android.net.LocalSocket voldBound;
+    private LocalServerSocket voldServer;
 
     private File guestRoot() { return new File(getFilesDir(), "guest"); }
     private File binderSock() { return new File(getFilesDir(), "binder.sock"); }
@@ -1106,6 +1114,13 @@ public class MainActivity extends Activity {
             // when ro.kernel.qemu=1 (services.odex strings:
             // "Registering null Bluetooth Service (emulator)");
             // feature removal alone did not stop it (0.5.2 field).
+            // Launcher died Locale.<init> NPE reading
+            // Configuration from relayout reply (0.5.11
+            // field): no locale was ever seeded.
+            {"persist.sys.language", "en"},
+            {"persist.sys.country", "US"},
+            {"ro.product.locale.language", "en"},
+            {"ro.product.locale.region", "US"},
             {"ro.kernel.qemu", "1"},
         };
         for (int i = 0; i < kv.length; i++) props.set(kv[i][0], kv[i][1]);
@@ -1126,13 +1141,13 @@ public class MainActivity extends Activity {
             // MountService never ready, Watchdog killed
             // system_server at ~109s (0.5.7 second field).
             // Bind a FILESYSTEM address explicitly.
-            android.net.LocalSocket bound =
-                new android.net.LocalSocket();
-            bound.bind(new android.net.LocalSocketAddress(
+            voldBound = new android.net.LocalSocket();
+            voldBound.bind(new android.net.LocalSocketAddress(
                 sock.getAbsolutePath(),
                 android.net.LocalSocketAddress.Namespace.FILESYSTEM));
-            final LocalServerSocket srv = new LocalServerSocket(
-                bound.getFileDescriptor());
+            voldServer = new LocalServerSocket(
+                voldBound.getFileDescriptor());
+            final LocalServerSocket srv = voldServer;
             append("vold stub listening: " + sock.getAbsolutePath() + "\n");
             Thread t = new Thread(new Runnable() {
                 @Override public void run() {
@@ -1612,6 +1627,14 @@ public class MainActivity extends Activity {
             if (propServer != null) propServer.close();
         } catch (Exception ignored) {}
         propServer = null;
+        try {
+            if (voldServer != null) voldServer.close();
+        } catch (Exception ignored) {}
+        voldServer = null;
+        try {
+            if (voldBound != null) voldBound.close();
+        } catch (Exception ignored) {}
+        voldBound = null;
         setLamp(0xFFD32F2F, "guest stopped");
         append("guest stopped.\n");
         saveLog();
