@@ -876,7 +876,7 @@ public class MainActivity extends Activity {
                 if (n > 0) cur = new String(b, 0, n,
                     StandardCharsets.UTF_8);
             }
-            if (cur.contains("static-seed")) {
+            if (cur.contains("ImageWallpaper")) {
                 append("taming: static wallpaper already seeded\n");
                 return;
             }
@@ -897,9 +897,20 @@ public class MainActivity extends Activity {
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
             out.close();
             bmp.recycle();
+            // 0.6.3 field: seed written but WallpaperService
+            // still failed previous AND default on Nexus -
+            // GB loadSettings defaults a missing component
+            // to NexusWallpaper. Name the static renderer
+            // explicitly: mImageWallpaperComponent in
+            // services.odex is com.android.systemui +
+            // com.android.internal.service.wallpaper.
+            // ImageWallpaper (debugfs/strings-verified).
             String xml = "<?xml version='1.0' encoding='utf-8'"
-                + " standalone='yes' ?>\n<wp static-seed=\"1\""
-                + " width=\"960\" height=\"800\" name=\"\" />\n";
+                + " standalone='yes' ?>\n<wp static-seed=\"2\""
+                + " width=\"960\" height=\"800\" name=\"\""
+                + " component=\"com.android.systemui/"
+                + "com.android.internal.service.wallpaper."
+                + "ImageWallpaper\" />\n";
             FileOutputStream io = new FileOutputStream(info);
             io.write(xml.getBytes(StandardCharsets.UTF_8));
             io.close();
