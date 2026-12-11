@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
                         : "no tree") + "\n"
                     + "state: " + state + "\n"
                     + "state: free memory, MB = " + freeMb + "\n"
-                    + "stage: 0.4.4-stage2");
+                    + "stage: 0.4.5-stage2");
                 if (bottomStatus != null)
                     bottomStatus.setText("state: " + state
                         + " \u00b7 free memory, MB = " + freeMb);
@@ -128,7 +128,16 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean immersiveOn = false;
+
     private void applyImmersive() {
+        // Default OFF (user correction 2026-12-11): host status
+        // and navigation bars stay visible; Fullscreen toggles.
+        if (!immersiveOn) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_VISIBLE);
+            return;
+        }
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -363,11 +372,8 @@ public class MainActivity extends Activity {
         });
         full.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                int vis = statusView.getVisibility() == View.VISIBLE
-                    ? View.GONE : View.VISIBLE;
-                if (logScroll.getVisibility() == View.VISIBLE)
-                    vis = View.GONE;
-                statusView.setVisibility(vis);
+                immersiveOn = !immersiveOn;
+                applyImmersive();
                 panelView.setVisibility(View.GONE);
             }
         });
@@ -400,7 +406,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.4-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.5-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -759,7 +765,8 @@ public class MainActivity extends Activity {
             "sys/class/leds/jogball-backlight",
             "sys/module/lowmemorykiller/parameters",
             "sys/class/power_supply/battery",
-            "sys/class/power_supply/ac", "dev"};
+            "sys/class/power_supply/ac",
+            "sys/class/power_supply/usb", "dev"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
         append("skeleton: guest directories ready (stage 2 set)\n");
@@ -808,7 +815,11 @@ public class MainActivity extends Activity {
             {"sys/class/power_supply/battery/technology", "Li-ion\n"},
             {"sys/class/power_supply/battery/voltage_now", "4000000\n"},
             {"sys/class/power_supply/battery/temp", "250\n"},
+            {"sys/class/power_supply/battery/type", "Battery\n"},
+            {"sys/class/power_supply/ac/type", "Mains\n"},
             {"sys/class/power_supply/ac/online", "0\n"},
+            {"sys/class/power_supply/usb/type", "USB\n"},
+            {"sys/class/power_supply/usb/online", "0\n"},
             {"dev/tty0", ""},
             {"sys/android_power/state", "wake\n"},
             {"sys/android_power/request_state", "wake\n"},
@@ -1094,13 +1105,21 @@ public class MainActivity extends Activity {
                                String socketName) throws Exception {
         String nativeDir = getApplicationInfo().nativeLibraryDir;
         List<String> cmd = new ArrayList<String>();
-        if (socketName != null) {
-            cmd.add(new File(nativeDir, "liblauncher.so")
-                .getAbsolutePath());
+        // Every guest goes through the launcher: Gingerbread
+        // bionic reads properties only from the fd named by
+        // ANDROID_PROPERTY_WORKSPACE, never /dev/__properties__
+        // (soju libc.so has no such path string). Without this
+        // every property read returns empty -- SF reported
+        // ro.sf.lcd_density undefined and AMS <clinit> died
+        // parsing '' in getIntProp (0.4.4 field, full stack).
+        cmd.add(new File(nativeDir, "liblauncher.so")
+            .getAbsolutePath());
+        cmd.add("proparea=" + new File(guestRoot(),
+            "dev/__properties__").getAbsolutePath());
+        if (socketName != null)
             cmd.add(socketName + "=" + new File(guestRoot(),
                 "dev/socket/" + socketName).getAbsolutePath());
-            cmd.add("--");
-        }
+        cmd.add("--");
         cmd.add(new File(nativeDir, "libqemu.so").getAbsolutePath());
         cmd.add("-L");
         cmd.add(guestRoot().getAbsolutePath());
@@ -1207,6 +1226,13 @@ public class MainActivity extends Activity {
             ensureFramebuffer();
             seedBootProps();
             writePropArea();
+            append("prop area: " + props.snapshot().size()
+                + " properties, workspace fd=9"
+                + " sdk=" + props.get("ro.build.version.sdk", "?")
+                + " lcd_density="
+                + props.get("ro.sf.lcd_density", "?")
+                + " FOREGROUND_APP_ADJ="
+                + props.get("ro.FOREGROUND_APP_ADJ", "?") + "\n");
             if (!propRunning) startPropertyService();
             startGuestLogTail("main");
             startGuestLogTail("system");

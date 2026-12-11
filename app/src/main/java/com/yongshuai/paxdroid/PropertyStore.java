@@ -145,8 +145,16 @@ public final class PropertyStore {
 
         File parent = f.getAbsoluteFile().getParentFile();
         if (parent != null && !parent.isDirectory()) parent.mkdirs();
-        OutputStream out = new FileOutputStream(f);
-        try { out.write(area); } finally { out.close(); }
+        // Rewrite in place WITHOUT truncating: running guests
+        // mmap this file via ANDROID_PROPERTY_WORKSPACE, and a
+        // truncate-to-zero window would SIGBUS them.
+        java.io.RandomAccessFile raf =
+            new java.io.RandomAccessFile(f, "rw");
+        try {
+            raf.seek(0);
+            raf.write(area);
+            raf.setLength(AREA_SIZE);
+        } finally { raf.close(); }
     }
 
     private static final class Alloc {

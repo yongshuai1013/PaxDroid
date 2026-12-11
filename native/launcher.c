@@ -26,6 +26,24 @@ int main(int argc, char **argv) {
         *eq = 0;
         const char *name = argv[i];
         const char *path = eq + 1;
+        if (strcmp(name, "proparea") == 0) {
+            // Gingerbread bionic does NOT open /dev/__properties__;
+            // it only mmaps the fd named by ANDROID_PROPERTY_WORKSPACE
+            // ("fd,size", verified in soju libc.so: no __properties__
+            // path string, workspace env present). Hand the prop
+            // area file over on fixed fd 9.
+            int pfd = open(path, O_RDWR);
+            if (pfd < 0) { perror("launcher proparea"); return 2; }
+            if (pfd != 9) {
+                if (dup2(pfd, 9) < 0) { perror("launcher dup2"); return 2; }
+                close(pfd);
+            }
+            int fl = fcntl(9, F_GETFD);
+            if (fl >= 0) fcntl(9, F_SETFD, fl & ~FD_CLOEXEC);
+            setenv("ANDROID_PROPERTY_WORKSPACE", "9,131072", 1);
+            fprintf(stderr, "launcher: proparea fd=9 path=%s\n", path);
+            continue;
+        }
         int fd = socket(AF_UNIX, SOCK_STREAM, 0);
         if (fd < 0) { perror("launcher socket"); return 2; }
         struct sockaddr_un un;
