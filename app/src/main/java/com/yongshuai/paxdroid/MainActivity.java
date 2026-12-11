@@ -112,10 +112,58 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private void styleBarIcon(Button b, float den) {
-        b.setBackgroundColor(0x00000000);
-        b.setTextColor(0xFFCCCCCC);
-        b.setTextSize(48);
+    // Back/home icons drawn as vector strokes in one shared
+    // bounding box: text glyphs (U+2039 vs U+2302) at equal sp
+    // have unequal ink size -- home looked bigger than back
+    // (0.4.8 field). Same box, same stroke, same visual size.
+    private static class BarIconDrawable
+            extends android.graphics.drawable.Drawable {
+        private final boolean home;
+        private final float den;
+        BarIconDrawable(boolean home, float den) {
+            this.home = home; this.den = den;
+        }
+        @Override public void draw(android.graphics.Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float box = 30 * den;
+            float cx = b.exactCenterX(), cy = b.exactCenterY();
+            float l = cx - box / 2, t = cy - box / 2;
+            float r = cx + box / 2, bo = cy + box / 2;
+            android.graphics.Paint paint =
+                new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(0xFFCCCCCC);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(3.2f * den);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            android.graphics.Path path = new android.graphics.Path();
+            if (home) {
+                path.moveTo(l, cy - box * 0.05f);
+                path.lineTo(cx, t);
+                path.lineTo(r, cy - box * 0.05f);
+                path.moveTo(l + box * 0.14f, cy - box * 0.18f);
+                path.lineTo(l + box * 0.14f, bo);
+                path.lineTo(r - box * 0.14f, bo);
+                path.lineTo(r - box * 0.14f, cy - box * 0.18f);
+            } else {
+                path.moveTo(r - box * 0.18f, t);
+                path.lineTo(l + box * 0.18f, cy);
+                path.lineTo(r - box * 0.18f, bo);
+            }
+            c.drawPath(path, paint);
+        }
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(
+            android.graphics.ColorFilter f) {}
+        @Override public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private void styleBarIcon(Button b, float den, boolean home) {
+        b.setBackground(new BarIconDrawable(home, den));
+        b.setText("");
         b.setPadding(0, 0, 0, 0);
         b.setMinWidth((int) (128 * den));
         b.setMinHeight((int) (56 * den));
@@ -303,13 +351,11 @@ public class MainActivity extends Activity {
         bar.addView(barRow, new LinearLayout.LayoutParams(
             -1, (int) (56 * den)));
         Button logBtn = new Button(this);
-        logBtn.setText("\u2039");
         logBtn.setContentDescription("Back: close panel and log");
-        styleBarIcon(logBtn, den);
+        styleBarIcon(logBtn, den, false);
         Button fullBtn = new Button(this);
-        fullBtn.setText("\u2302");
         fullBtn.setContentDescription("Home: open menu panel");
-        styleBarIcon(fullBtn, den);
+        styleBarIcon(fullBtn, den, true);
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.HORIZONTAL);
         center.setGravity(android.view.Gravity.CENTER);
@@ -424,7 +470,7 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             }
         });
-        append("PaxDroid 0.4.8-stage2 ready. lamp=red (guest not running)\n");
+        append("PaxDroid 0.4.9-stage2 ready. lamp=red (guest not running)\n");
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
@@ -767,7 +813,8 @@ public class MainActivity extends Activity {
     private void ensureSkeleton() {
         String[] dirs = {"data", "data/data", "data/system",
             "data/misc", "data/misc/keystore", "data/misc/wifi",
-            "data/misc/bluetooth", "data/local", "data/local/tmp",
+            "data/misc/bluetooth", "data/misc/bluetoothd",
+            "data/local", "data/local/tmp",
             "data/dalvik-cache", "cache", "cache/dalvik-cache",
             "dev/socket", "dev/graphics", "proc", "sys", "sdcard",
             "mnt/sdcard", "mnt/asec", "mnt/obb", "mnt/secure/asec",
@@ -784,9 +831,38 @@ public class MainActivity extends Activity {
             "sys/module/lowmemorykiller/parameters",
             "sys/class/power_supply/battery",
             "sys/class/power_supply/ac",
-            "sys/class/power_supply/usb", "dev"};
+            "sys/class/power_supply/usb", "dev", "dev/input",
+            "sys/class/net", "sys/class/net/lo"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
+        // Stock init.rc: symlink /system/etc /etc and
+        // /system/vendor /vendor. Without /etc, dbus-daemon
+        // cannot open /etc/dbus.conf (its compiled config
+        // path) and BluetoothService segfaults on the missing
+        // /dev/socket/dbus (0.4.8 field, services=24).
+        String[][] links = {{"etc", "system/etc"},
+            {"vendor", "system/vendor"}};
+        for (int i = 0; i < links.length; i++) {
+            File link = new File(guestRoot(), links[i][0]);
+            try {
+                if (!java.nio.file.Files.isSymbolicLink(
+                        link.toPath())
+                        && !link.exists()) {
+                    java.nio.file.Files.createSymbolicLink(
+                        link.toPath(),
+                        java.nio.file.Paths.get(links[i][1]));
+                    append("skeleton: symlink " + links[i][0]
+                        + " -> " + links[i][1] + "\n");
+                }
+            } catch (Exception e) {
+                append("[symlink " + links[i][0] + ": " + e + "]\n");
+            }
+        }
+        // EventHub inotify-watches /dev/input; TrafficStats
+        // lists /sys/class/net. Both errored in 0.4.8 field.
+        File inputDir = new File(guestRoot(), "dev/input");
+        inputDir.setReadable(true, false);
+        inputDir.setExecutable(true, false);
         append("skeleton: guest directories ready (stage 2 set)\n");
     }
 
@@ -839,6 +915,10 @@ public class MainActivity extends Activity {
             {"sys/class/power_supply/usb/type", "USB\n"},
             {"sys/class/power_supply/usb/online", "0\n"},
             {"dev/tty0", ""},
+            {"sys/class/net/lo/address", "00:00:00:00:00:00\n"},
+            {"sys/class/net/lo/operstate", "up\n"},
+            {"sys/class/net/lo/mtu", "16436\n"},
+            {"sys/class/net/lo/type", "772\n"},
             {"sys/android_power/state", "wake\n"},
             {"sys/android_power/request_state", "wake\n"},
             {"sys/android_power/acquire_full_wake_lock", ""},
@@ -1344,6 +1424,24 @@ public class MainActivity extends Activity {
                 "/system/bin/debuggerd", null, 0, 0, null);
             Thread.sleep(600);
             append("debuggerd alive: " + isAlive(ddProc) + "\n");
+            // Stock init.rc starts dbus (bluetoothd stays
+            // disabled until BT is enabled). Without the bus,
+            // BluetoothService in system_server connects to a
+            // missing /dev/socket/dbus, libdbus asserts on the
+            // NULL connection and system_server segfaults
+            // (0.4.8 field at services=24). dbus-daemon binds
+            // /dev/socket/dbus itself per /etc/dbus.conf, so
+            // no launcher socket fd; clear any stale file.
+            File dbusSock = new File(guestRoot(),
+                "dev/socket/dbus");
+            if (dbusSock.exists()) dbusSock.delete();
+            Process dbProc = spawnGuest("dbus",
+                "/system/bin/dbus-daemon",
+                new String[]{"--system", "--nofork"},
+                1002, 1002, null);
+            Thread.sleep(800);
+            append("dbus alive: " + isAlive(dbProc)
+                + " socket=" + dbusSock.exists() + "\n");
             Process zyProc = spawnGuest("zygote",
                 "/system/bin/app_process",
                 new String[]{"-Xzygote", "/system/bin", "--zygote",
