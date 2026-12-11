@@ -1053,6 +1053,53 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // Option A stable boot (user approved 2026-12-11): binder
+    // model rebuilt (per-thread stack), so the batch-parked
+    // BOOT_COMPLETED storm apps + GenieWidget go back; only
+    // LiveWallpapers (RS GL loop proven) and SetupWizard
+    // (HOME capture proven) stay parked. Clear guest data/
+    // every boot so cross-boot residue (launcher db, package
+    // uid changes, favorites vs parked set) cannot accumulate;
+    // seeds re-run after (static wallpaper below, skeleton
+    // dirs recreated). RS black SurfaceView layer: dumpsys
+    // probe already logs layer evidence if it persists.
+    private void ensureFreshGuestData() {
+        File data = new File(guestRoot(), "data");
+        int[] n = {0};
+        deleteTree(data, n);
+        ensureSkeleton();
+        append("taming: cleared guest data (" + n[0]
+            + " entries, fresh-import shape)\n");
+    }
+    private void deleteTree(File f, int[] n) {
+        File[] fs = f.listFiles();
+        if (fs != null) for (File c : fs) deleteTree(c, n);
+        if (f.delete()) n[0]++;
+    }
+    private void ensureUnparkStormApps() {
+        String[] apps = {"GenieWidget","GoogleQuickSearchBox",
+            "YouTube","googlevoice","Talk2","Maps",
+            "GooglePartnerSetup","Vending","Gmail",
+            "GoogleServicesFramework","OneTimeInitializer",
+            "GoogleCalendarSyncAdapter",
+            "GoogleContactsSyncAdapter","GoogleBackupTransport",
+            "Mms","Email","EmailGoogle","Bluetooth","Gallery3D",
+            "Gallery3DGoogle","VoiceDialer","Protips","Nfc",
+            "NfcGoogle","DeskClock","DeskClockGoogle",
+            "NetworkLocation"};
+        int un = 0, present = 0;
+        for (String a : apps) for (String ext : new String[]{".apk",".odex"}) {
+            String name = a + ext;
+            File parked = new File(guestRoot(), "system/app/" + name + ".parked");
+            File f = new File(guestRoot(), "system/app/" + name);
+            if (parked.isFile() && parked.renameTo(f)) un++;
+            else if (f.isFile()) present++;
+        }
+        append("taming: unparked storm apps (" + un
+            + " files restored, " + present + " already present; "
+            + "LiveWallpapers/SetupWizard stay parked)\n");
+    }
     private void ensureNoBluetoothFeature() {
         File f = new File(guestRoot(),
             "system/etc/permissions/handheld_core_hardware.xml");
@@ -1706,11 +1753,9 @@ public class MainActivity extends Activity {
             ensureSkeleton();
             ensureNoSetupWizard();
             ensureNoLiveWallpaper();
+            ensureFreshGuestData();
             ensureStaticWallpaper();
-            ensureFreshLauncherDb();
-            ensureNoGenieWidget();
-            ensureSearchWidgetProvider();
-            ensureNoBootStormApps();
+            ensureUnparkStormApps();
             ensureNoBluetoothFeature();
             // Stale ANR traces from a previous boot would be
             // misread as this boot's evidence; clear them.
