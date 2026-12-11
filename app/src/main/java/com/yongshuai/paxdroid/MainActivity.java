@@ -837,6 +837,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    // GenieWidget (news/weather) is the sender of the two
+    // sync frames that never got replies in the 0.5.16 field
+    // (pid 12378 -> system_server code=5 age=41s, code=17
+    // age=31s, delivered=1): its widget update path blocks
+    // on system_server while holding the boot storm open,
+    // outstanding frames accumulate, txns freeze and the
+    // guest draws "Process system is not responding" over a
+    // PASS judgement (fbPx=44417 was status bar + ANR
+    // dialog, not desktop). No network/weather in guest;
+    // park it like LiveWallpapers, reversible.
+    private void ensureNoGenieWidget() {
+        String[] gw = {"GenieWidget.apk", "GenieWidget.odex"};
+        for (int i = 0; i < gw.length; i++) {
+            File f = new File(guestRoot(), "system/app/" + gw[i]);
+            File parked = new File(guestRoot(),
+                "system/app/" + gw[i] + ".parked");
+            if (f.isFile() && f.renameTo(parked))
+                append("taming: parked system/app/" + gw[i]
+                    + " (widget sync frames block system_server)\n");
+            else if (parked.isFile())
+                append("taming: system/app/" + gw[i]
+                    + " already parked\n");
+        }
+    }
+
     private void ensureNoBluetoothFeature() {
         File f = new File(guestRoot(),
             "system/etc/permissions/handheld_core_hardware.xml");
@@ -1087,6 +1112,35 @@ public class MainActivity extends Activity {
                 append(label + ": " + translateJournal(lines.get(i)) + "\n");
         } catch (Exception e) {
             append("[" + label + " dump: " + e + "]\n");
+        }
+    }
+
+    // Guest ANR stack traces live in the guest tree at
+    // data/anr/traces.txt (0.5.16 field: dalvikvm wrote them
+    // on SIGQUIT, host never read them, so the ANR deadlock
+    // had no stack evidence). Dump the tail into the host
+    // log at judgement and at stand end.
+    private void dumpAnrTraces() {
+        try {
+            File f = new File(guestRoot(), "data/anr/traces.txt");
+            if (!f.isFile() || f.length() == 0) {
+                append("anr-traces: (none)\n");
+                return;
+            }
+            BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(f), StandardCharsets.UTF_8));
+            java.util.ArrayList<String> lines =
+                new java.util.ArrayList<String>();
+            String line;
+            while ((line = r.readLine()) != null) lines.add(line);
+            r.close();
+            int from = Math.max(0, lines.size() - 200);
+            append("anr-traces: last " + (lines.size() - from)
+                + " of " + lines.size() + " lines\n");
+            for (int i = from; i < lines.size(); i++)
+                append("anr-traces: " + lines.get(i) + "\n");
+        } catch (Exception e) {
+            append("[anr-traces dump: " + e + "]\n");
         }
     }
 
@@ -1437,7 +1491,13 @@ public class MainActivity extends Activity {
             ensureSkeleton();
             ensureNoSetupWizard();
             ensureNoLiveWallpaper();
+            ensureNoGenieWidget();
             ensureNoBluetoothFeature();
+            // Stale ANR traces from a previous boot would be
+            // misread as this boot's evidence; clear them.
+            File anrOld = new File(guestRoot(), "data/anr/traces.txt");
+            if (anrOld.isFile() && anrOld.delete())
+                append("taming: cleared stale data/anr/traces.txt\n");
             ensureSysFiles();
             ensureGuestLogFiles();
             File fwRes = new File(guestRoot(),
@@ -1653,6 +1713,7 @@ public class MainActivity extends Activity {
             dumpJournal("kill-log", "guest-kill.log");
             dumpJournal("exit-log", "guest-exit.log");
             dumpJournal("ashmem-log", "guest-ashmem.log");
+            dumpAnrTraces();
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
                 pass ? "desktop criteria met" : "stage 2 failed");
             saveLog();
@@ -1676,6 +1737,7 @@ public class MainActivity extends Activity {
                     saveLog();
                     if (!isAlive(zyProc)) { stood = false; break; }
                 }
+                dumpAnrTraces();
                 append("stand judgement: "
                     + (stood ? "PASS 300s" : "FAIL zygote died")
                     + "\n");
