@@ -166,16 +166,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    private int touchMoves;
     private void sendTouch(int action, int x, int y) {
         // MT protocol A packet; lift = empty packet.
+        // 0.7.17 field: true lockscreen up but slider would
+        // not drag (20 down/up pairs in log, taps worked).
+        // MOVE packets carried no ABS_MT_TRACKING_ID and
+        // BTN_TOUCH was declared but never sent, so GB
+        // InputReader could treat each move packet as a
+        // fresh contact and the SlidingTab track reset.
+        // Send the full packet every down/move: BTN_TOUCH=1
+        // plus TRACKING_ID=0, lift with BTN_TOUCH=0.
         if (action == android.view.MotionEvent.ACTION_UP
                 || action == android.view.MotionEvent.ACTION_CANCEL) {
+            sendEv(1, 330, 0); // BTN_TOUCH up
             sendEv(0, 2, 0); // SYN_MT_REPORT, no axes
             sendEv(0, 0, 0); // SYN_REPORT
+            append("input: touch moves=" + touchMoves + "\n");
+            touchMoves = 0;
             return;
         }
-        if (action == android.view.MotionEvent.ACTION_DOWN)
-            sendEv(3, 0x39, 0); // ABS_MT_TRACKING_ID
+        if (action == android.view.MotionEvent.ACTION_MOVE)
+            touchMoves++;
+        sendEv(1, 330, 1); // BTN_TOUCH down
+        sendEv(3, 0x39, 0); // ABS_MT_TRACKING_ID
         sendEv(3, 0x35, x); // ABS_MT_POSITION_X
         sendEv(3, 0x36, y); // ABS_MT_POSITION_Y
         sendEv(3, 0x30, 10); // ABS_MT_TOUCH_MAJOR
