@@ -446,7 +446,7 @@ public class MainActivity extends Activity {
                     append("[system-broadcast failed: " + e
                         + "]\n");
                 }
-                try { Thread.sleep(2000); }
+                try { Thread.sleep(800); }
                 catch (Exception ignored) {}
                 try {
                     spawnGuest("dumpsys-keyguard-" + why,
@@ -1164,6 +1164,19 @@ public class MainActivity extends Activity {
         File creds = new File(getFilesDir(), "creds");
         creds.mkdirs();
         env.put("GUEST_CREDS", creds.getAbsolutePath());
+        // qemu patch 0028 owner map: guest chown assignments are
+        // journaled to $GUEST_OWNERS and stat answers with the
+        // assigned owner. Host never set it, so every package
+        // data dir stat'd as uid 0 and PM erased all 72 packages
+        // every boot ("changed from uid: 0 ... old data erased",
+        // 0.7.16 field) -- device_provisioned never survived to
+        // keyguard construction, lockscreen mediator showed
+        // (restrictedInput=true) with no window drawn. With the
+        // map, installd's chown on first boot is remembered and
+        // data (incl. settings.db provisioned=1) persists.
+        env.put("GUEST_OWNERS",
+            new File(getFilesDir(), "guest-owners")
+                .getAbsolutePath());
         env.put("TMPDIR", "/data/local/tmp");
         env.put("BOOTCLASSPATH",
             "/system/framework/core.jar:/system/framework/bouncycastle.jar:"
@@ -1741,6 +1754,9 @@ public class MainActivity extends Activity {
         File data = new File(guestRoot(), "data");
         int[] n = {0};
         deleteTree(data, n);
+        // Owner map records inode->uid for the erased tree;
+        // stale records could mislabel reused inodes.
+        new File(getFilesDir(), "guest-owners").delete();
         ensureSkeleton();
         append("taming: guest data cleared by user (" + n[0]
             + " entries); next Start is first-boot shape\n");
