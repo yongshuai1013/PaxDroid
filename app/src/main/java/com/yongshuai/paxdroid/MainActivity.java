@@ -262,6 +262,7 @@ public class MainActivity extends Activity {
                                 "/system/framework/am.jar"));
                         append("input: wake provision broadcast"
                             + " sent (keyguard show)\n");
+                        sendSystemStateBroadcasts("wake");
                     } catch (Exception e) {
                         append("[input wake provision failed: "
                             + e + "]\n");
@@ -385,9 +386,78 @@ public class MainActivity extends Activity {
                             "/system/framework/am.jar"));
                     append("taming: provisioned broadcast sent"
                         + " (system/app receiver)\n");
+                    sendSystemStateBroadcasts("boot");
                 } catch (Exception e) {
                     append("[taming post-boot provisioned"
                         + " failed: " + e + "]\n");
+                }
+            }
+        }).start();
+    }
+
+
+    // 0.7.15 field: restrictedInput=true (keyguard showing,
+    // swipe unlock worked) but no lockscreen UI drawn --
+    // wallpaper only, user correction. And ANY_DATA_STATE
+    // from helper uid 10051 died SecurityException
+    // (protected broadcast), active stayed null.
+    // Host am runs at uid 1000 (system): protected
+    // broadcasts accept it. Send SCREEN_ON so mediator /
+    // update-monitor screen-on paths run (guest never got
+    // a real screen-on: host owns panel, early-suspend
+    // deadlocks), ANY_DATA_STATE CONNECTED into the
+    // mobile tracker, then dumpsys window windows as the
+    // keyguard-window probe (layer/frame/shown state).
+    private void sendSystemStateBroadcasts(final String why) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try { Thread.sleep(2500); }
+                catch (Exception ignored) {}
+                try {
+                    spawnGuest("am-screen-on-" + why,
+                        "/system/bin/app_process",
+                        new String[]{"/system/bin",
+                            "com.android.commands.am.Am",
+                            "broadcast", "-a",
+                            "android.intent.action.SCREEN_ON"},
+                        1000, 1000, null,
+                        java.util.Collections.singletonMap(
+                            "CLASSPATH",
+                            "/system/framework/am.jar"));
+                    append("system-broadcast: SCREEN_ON sent ("
+                        + why + ", uid1000)\n");
+                    spawnGuest("am-mobile-" + why,
+                        "/system/bin/app_process",
+                        new String[]{"/system/bin",
+                            "com.android.commands.am.Am",
+                            "broadcast", "-a",
+                            "android.intent.action.ANY_DATA_STATE",
+                            "--es", "state", "CONNECTED",
+                            "--es", "apnType", "default",
+                            "--es", "iface", "eth0"},
+                        1000, 1000, null,
+                        java.util.Collections.singletonMap(
+                            "CLASSPATH",
+                            "/system/framework/am.jar"));
+                    append("system-broadcast: ANY_DATA_STATE"
+                        + " CONNECTED sent (" + why
+                        + ", uid1000)\n");
+                } catch (Exception e) {
+                    append("[system-broadcast failed: " + e
+                        + "]\n");
+                }
+                try { Thread.sleep(2000); }
+                catch (Exception ignored) {}
+                try {
+                    spawnGuest("dumpsys-keyguard-" + why,
+                        "/system/bin/dumpsys",
+                        new String[]{"window", "windows"},
+                        1000, 1000, null);
+                    append("probe: dumpsys window windows ("
+                        + why + ")\n");
+                } catch (Exception e) {
+                    append("[dumpsys keyguard failed: " + e
+                        + "]\n");
                 }
             }
         }).start();

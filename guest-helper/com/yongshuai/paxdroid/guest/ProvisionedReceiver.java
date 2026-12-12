@@ -154,27 +154,13 @@ public class ProvisionedReceiver extends BroadcastReceiver {
             ctx.sendBroadcast(c);
             Log.i("PaxProvisioned",
                 "connectivity: fake wifi connected broadcast sent");
-            // 0.7.14 field: wifi enabled+connected sent, icon
-            // up, active still null (wifi tracker gate). Go
-            // mobile instead: GB MobileDataStateTracker listens
-            // for ANY_DATA_STATE (TelephonyIntents
-            // ACTION_ANY_DATA_CONNECTION_STATE_CHANGED) with
-            // state/apnType/iface extras; traffic really flows
-            // via host proxy on eth0 shape.
-            try {
-                Intent md = new Intent(
-                    "android.intent.action.ANY_DATA_STATE");
-                md.putExtra("state", "CONNECTED");
-                md.putExtra("apnType", "default");
-                md.putExtra("iface", "eth0");
-                ctx.sendBroadcast(md);
-                Log.i("PaxProvisioned",
-                    "connectivity: ANY_DATA_STATE CONNECTED "
-                    + "apnType=default iface=eth0 sent");
-            } catch (Throwable e) {
-                Log.e("PaxProvisioned",
-                    "connectivity mobile: " + e);
-            }
+            // 0.7.15 field: ANY_DATA_STATE from this receiver
+            // died SecurityException -- it is a protected
+            // broadcast, uid 10051 may not send it, so the
+            // mobile tracker never fed and active stayed
+            // null. Host now sends it via am at uid 1000
+            // (system), which protected-broadcast checks
+            // accept. Wifi broadcasts stay for the icon.
             final Context fctx = ctx;
             new Thread(new Runnable() {
                 @Override public void run() {
