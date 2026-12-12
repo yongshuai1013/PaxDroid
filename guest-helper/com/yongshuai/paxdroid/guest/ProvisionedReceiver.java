@@ -1,6 +1,7 @@
 package com.yongshuai.paxdroid.guest;
 
 import android.app.AlarmManager;
+import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
@@ -44,6 +45,28 @@ public class ProvisionedReceiver extends BroadcastReceiver {
         } catch (Throwable e) {
             Log.e("PaxProvisioned", "provisioned: failed " + e);
         }
+        // 0.7.13 field: put=true readback=1 yet no lockscreen
+        // and UsbService still "Device not provisioned" at boot:
+        // PM erases every package data each boot (uid 0 -> assigned,
+        // packages.xml never persists), so provisioned never
+        // survives to keyguard construction, and host-panel Power
+        // gives no guest wake event to show it. Force show in
+        // session: disable+reenable keyguard (reenable transition
+        // calls doKeyguardLocked when provisioned).
+        if ("com.yongshuai.paxdroid.PROVISION".equals(i.getAction())) {
+            try {
+                KeyguardManager km = (KeyguardManager)
+                    ctx.getSystemService(Context.KEYGUARD_SERVICE);
+                KeyguardManager.KeyguardLock lock =
+                    km.newKeyguardLock("paxdroid");
+                lock.disableKeyguard();
+                lock.reenableKeyguard();
+                Log.i("PaxProvisioned",
+                    "keyguard: disable+reenable sent");
+            } catch (Throwable e) {
+                Log.e("PaxProvisioned", "keyguard: failed " + e);
+            }
+        }
         sendFakeWifiConnected(ctx);
         scheduleRepeat(ctx);
     }
@@ -74,8 +97,23 @@ public class ProvisionedReceiver extends BroadcastReceiver {
                 ni.getClass().getMethod("setIsAvailable",
                     boolean.class).invoke(ni, Boolean.TRUE);
             } catch (Exception ignored) {}
+            // 0.7.13 field: fake wifi sent, icon showed, GTalk
+            // saw CONNECTED, Browser still No network: tracker
+            // isAvailable gates on wifi enabled (WifiService
+            // started disabled), so CS active network stayed
+            // null. Send WIFI_STATE enabled first (no WIFI_ON
+            // setting: WifiService would try supplicant and
+            // broadcast disabled back).
+            Intent we = new Intent(
+                WifiManager.WIFI_STATE_CHANGED_ACTION);
+            we.putExtra(WifiManager.EXTRA_WIFI_STATE,
+                WifiManager.WIFI_STATE_ENABLED);
+            we.putExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE,
+                WifiManager.WIFI_STATE_DISABLED);
+            ctx.sendBroadcast(we);
             Intent w = new Intent(
                 WifiManager.NETWORK_STATE_CHANGED_ACTION);
+            w.putExtra(WifiManager.EXTRA_BSSID, "00:00:00:00:00:00");
             w.putExtra(WifiManager.EXTRA_NETWORK_INFO, ni);
             ctx.sendBroadcast(w);
             Intent c = new Intent(
@@ -86,6 +124,23 @@ public class ProvisionedReceiver extends BroadcastReceiver {
             ctx.sendBroadcast(c);
             Log.i("PaxProvisioned",
                 "connectivity: fake wifi connected broadcast sent");
+            final Context fctx = ctx;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try { Thread.sleep(1000); } catch (Exception e) {}
+                    try {
+                        ConnectivityManager cm = (ConnectivityManager)
+                            fctx.getSystemService(
+                                Context.CONNECTIVITY_SERVICE);
+                        NetworkInfo a = cm.getActiveNetworkInfo();
+                        Log.i("PaxProvisioned",
+                            "connectivity: active=" + a);
+                    } catch (Throwable e) {
+                        Log.e("PaxProvisioned",
+                            "connectivity active readback: " + e);
+                    }
+                }
+            }).start();
         } catch (Throwable e) {
             Log.e("PaxProvisioned", "connectivity: failed " + e);
         }

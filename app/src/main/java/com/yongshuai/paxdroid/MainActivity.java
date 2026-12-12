@@ -241,6 +241,34 @@ public class MainActivity extends Activity {
         // provisioned), swipe unlock via touch bridge.
         append("input: power host panel only (guest sleep"
             + " early-suspend deadlocks SF flips)\n");
+        // 0.7.13 field: not stuck anymore but no lockscreen:
+        // provisioned is erased by PM every boot (uid 0) and
+        // host-panel wake gives guest no wake event. On wake,
+        // re-send PROVISION so helper re-puts provisioned and
+        // disable+reenable forces keyguard show.
+        if (!off) {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        spawnGuest("am-provision-wake",
+                            "/system/bin/app_process",
+                            new String[]{"/system/bin",
+                                "com.android.commands.am.Am",
+                                "broadcast", "-a",
+                                "com.yongshuai.paxdroid.PROVISION"},
+                            1000, 1000, null,
+                            java.util.Collections.singletonMap(
+                                "CLASSPATH",
+                                "/system/framework/am.jar"));
+                        append("input: wake provision broadcast"
+                            + " sent (keyguard show)\n");
+                    } catch (Exception e) {
+                        append("[input wake provision failed: "
+                            + e + "]\n");
+                    }
+                }
+            }).start();
+        }
     }
 
     // After wake, flips must resume within a few seconds.
