@@ -41,7 +41,7 @@ public class ProvisionedReceiver extends BroadcastReceiver {
                 Settings.Secure.DEVICE_PROVISIONED, -1);
             Log.i("PaxProvisioned", "provisioned: put=" + ok
                 + " readback=" + now);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e("PaxProvisioned", "provisioned: failed " + e);
         }
         sendFakeWifiConnected(ctx);
@@ -50,9 +50,23 @@ public class ProvisionedReceiver extends BroadcastReceiver {
 
     private void sendFakeWifiConnected(Context ctx) {
         try {
-            NetworkInfo ni = new NetworkInfo(
+            // 0.7.12 field: NetworkInfo ctor + setDetailedState
+            // are package-private in GB; direct call died
+            // IllegalAccessError (an Error, escaped catch
+            // Exception) -> FC dialog, broadcast never sent,
+            // browser No-network stayed. Reflect both.
+            java.lang.reflect.Constructor<NetworkInfo> ctor =
+                NetworkInfo.class.getDeclaredConstructor(
+                    int.class, int.class, String.class, String.class);
+            ctor.setAccessible(true);
+            NetworkInfo ni = ctor.newInstance(
                 ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
-            ni.setDetailedState(NetworkInfo.DetailedState.CONNECTED,
+            java.lang.reflect.Method sds = NetworkInfo.class
+                .getDeclaredMethod("setDetailedState",
+                    NetworkInfo.DetailedState.class,
+                    String.class, String.class);
+            sds.setAccessible(true);
+            sds.invoke(ni, NetworkInfo.DetailedState.CONNECTED,
                 null, null);
             // setIsAvailable is hidden API, absent from the
             // compile android.jar (CI 48900460130): reflect.
@@ -72,7 +86,7 @@ public class ProvisionedReceiver extends BroadcastReceiver {
             ctx.sendBroadcast(c);
             Log.i("PaxProvisioned",
                 "connectivity: fake wifi connected broadcast sent");
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e("PaxProvisioned", "connectivity: failed " + e);
         }
     }
@@ -87,7 +101,7 @@ public class ProvisionedReceiver extends BroadcastReceiver {
                 ctx, 0, i, PendingIntent.FLAG_UPDATE_CURRENT);
             am.setRepeating(AlarmManager.ELAPSED_REALTIME,
                 SystemClock.elapsedRealtime() + 60000, 60000, pi);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e("PaxProvisioned", "connectivity alarm: " + e);
         }
     }

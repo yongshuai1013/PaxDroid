@@ -228,21 +228,19 @@ public class MainActivity extends Activity {
                 }
             });
         }
-        if (wait > 0) {
-            append("input: power key delayed " + wait
-                + "ms (sleep/wake dwell)\n");
-            new Thread(new Runnable() {
-                @Override public void run() {
-                    try { Thread.sleep(wait); }
-                    catch (Exception ignored) {}
-                    sendKey(116);
-                    if (!off) wakeWatchdog();
-                }
-            }).start();
-        } else {
-            sendKey(116);
-            if (!off) wakeWatchdog();
-        }
+        // 0.7.12 field: provisioned finally put=true
+        // readback=1, but POWER to guest still blanked SF
+        // (nz1=0) and wake flips stalled at 1420, resend
+        // POWER+HOME did not resume: guest early-suspend
+        // blocks forever on qemu wait_for_fb_sleep (SENSES
+        // fbwait assumes screen always on), so guest sleep
+        // never completes and wake is never processed.
+        // Host owns panel only: do NOT send POWER to guest.
+        // Lockscreen now comes from persisted
+        // device_provisioned=1 at boot (keyguard constructed
+        // provisioned), swipe unlock via touch bridge.
+        append("input: power host panel only (guest sleep"
+            + " early-suspend deadlocks SF flips)\n");
     }
 
     // After wake, flips must resume within a few seconds.
