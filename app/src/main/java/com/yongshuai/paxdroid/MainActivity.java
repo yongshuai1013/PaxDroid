@@ -167,20 +167,22 @@ public class MainActivity extends Activity {
     }
 
     private int touchMoves;
+    private boolean touchDown;
     private void sendTouch(int action, int x, int y) {
-        // MT protocol A packet; lift = empty packet.
-        // 0.7.17 field: true lockscreen up but slider would
-        // not drag (20 down/up pairs in log, taps worked).
-        // MOVE packets carried no ABS_MT_TRACKING_ID and
-        // BTN_TOUCH was declared but never sent, so GB
-        // InputReader could treat each move packet as a
-        // fresh contact and the SlidingTab track reset.
-        // Send the full packet every down/move: BTN_TOUCH=1
-        // plus TRACKING_ID=0, lift with BTN_TOUCH=0.
+        // AE InputService mtMode 0 shape (protocol A): axes +
+        // SYN_MT_REPORT first, BTN_TOUCH only on the down/up
+        // transition after the MT packet, then SYN_REPORT.
+        // 0.7.18 sent BTN_TOUCH=1 before every move packet;
+        // log moves=52/28/16/17 yet slider never dragged --
+        // GB routes EV_KEY on this device to the keyboard
+        // mapper, BTN_TOUCH is in no .kl, so each move also
+        // arrived as an unknown key. AE values: major 40,
+        // pressure 64.
         if (action == android.view.MotionEvent.ACTION_UP
                 || action == android.view.MotionEvent.ACTION_CANCEL) {
-            sendEv(1, 330, 0); // BTN_TOUCH up
-            sendEv(0, 2, 0); // SYN_MT_REPORT, no axes
+            if (touchDown) sendEv(1, 330, 0); // BTN_TOUCH up
+            touchDown = false;
+            sendEv(0, 2, 0); // SYN_MT_REPORT, empty packet
             sendEv(0, 0, 0); // SYN_REPORT
             append("input: touch moves=" + touchMoves + "\n");
             touchMoves = 0;
@@ -188,14 +190,17 @@ public class MainActivity extends Activity {
         }
         if (action == android.view.MotionEvent.ACTION_MOVE)
             touchMoves++;
-        sendEv(1, 330, 1); // BTN_TOUCH down
         sendEv(3, 0x39, 0); // ABS_MT_TRACKING_ID
         sendEv(3, 0x35, x); // ABS_MT_POSITION_X
         sendEv(3, 0x36, y); // ABS_MT_POSITION_Y
-        sendEv(3, 0x30, 10); // ABS_MT_TOUCH_MAJOR
-        sendEv(3, 0x3a, 128); // ABS_MT_PRESSURE
-        sendEv(0, 2, 0);
-        sendEv(0, 0, 0);
+        sendEv(3, 0x30, 40); // ABS_MT_TOUCH_MAJOR
+        sendEv(3, 0x3a, 64); // ABS_MT_PRESSURE
+        sendEv(0, 2, 0); // SYN_MT_REPORT
+        if (!touchDown) {
+            sendEv(1, 330, 1); // BTN_TOUCH down, transition only
+            touchDown = true;
+        }
+        sendEv(0, 0, 0); // SYN_REPORT
     }
 
     private void sendKey(final int code) {
