@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private volatile String guestState = "not running";
     private volatile boolean guestRunning = false;
     private View homeView;
+    private android.os.PowerManager.WakeLock wakeLock;
     private boolean retriedOnce = false;
 
     private volatile boolean sawBootCompleted;
@@ -644,9 +645,70 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // Host screen-off field (0.7.22): phone display sleeps,
+    // guest looks stuck and touch stops answering. AE shape:
+    // keepScreenOn on VM window + fake guest power nodes, guest
+    // never told to sleep. We also hold a partial wake lock
+    // while guest runs so manual host screen-off / doze does
+    // not freeze binderd/qemu/input threads; no POWER is sent
+    // to guest (early-suspend deadlocks SF, 0.7.12).
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                android.os.PowerManager pm =
+                    (android.os.PowerManager) getSystemService(
+                        Context.POWER_SERVICE);
+                wakeLock = pm.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "PaxDroid:guest");
+                wakeLock.setReferenceCounted(false);
+            }
+            if (!wakeLock.isHeld()) wakeLock.acquire();
+            append("host: wake lock held (guest stays awake)\n");
+        } catch (Exception e) {
+            append("[host wake lock failed: " + e + "]\n");
+        }
+    }
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld())
+                wakeLock.release();
+        } catch (Exception ignored) {}
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        getWindow().addFlags(android.view.WindowManager
+            .LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (guestRunning) {
+            acquireWakeLock();
+            // Screen-off mid-touch leaves touchDown latched and
+            // guest sees a finger that never lifts: input dead.
+            // Resync with an empty MT lift on return.
+            if (touchDown) {
+                sendEv(1, 330, 0);
+                sendEv(0, 2, 0);
+                sendEv(0, 0, 0);
+                touchDown = false;
+                append("input: touch resync lift on resume\n");
+            }
+            append("host: resumed, guest kept awake"
+                + " (no POWER to guest)\n");
+            sendSystemStateBroadcasts("resume");
+        }
+    }
+    @Override protected void onPause() {
+        super.onPause();
+        if (guestRunning)
+            append("host: paused/screen off, wake lock keeps"
+                + " guest running\n");
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(android.view.WindowManager
+            .LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (getActionBar() != null) getActionBar().hide();
         float den = getResources().getDisplayMetrics().density;
         // AE VmActivity shape (user 2026-12-13): guest screen
@@ -3188,6 +3250,7 @@ public class MainActivity extends Activity {
 
     private void startStage2() {
         guestRunning = true;
+        acquireWakeLock();
         screenOff = false;
         provisionedInjected = false;
         lastPowerMs = 0;
@@ -3551,6 +3614,7 @@ public class MainActivity extends Activity {
 
     private void stopGuest() {
         guestRunning = false;
+        releaseWakeLock();
         synchronized (procs) {
             for (Process p : procs) p.destroy();
             procs.clear();
