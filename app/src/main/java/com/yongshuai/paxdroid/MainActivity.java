@@ -783,52 +783,172 @@ public class MainActivity extends Activity {
             }
         });
 
-        // AE Home shape: guest list first. Imported guest is a
-        // card (version/API/name); tap card -> fullscreen VM
-        // and Start. No guest -> import card. Overflow menu
-        // stays for logs/clear.
+        // AE theme shape (user screenshot 2026-12-14): dark
+        // home, icon row top-right, large title, coloured
+        // guest card (version/API/play circle/overflow),
+        // name+spec below card, floating + button bottom
+        // right. Layout/colours only; no AE brand, assets
+        // or fonts. Icons are text glyphs drawn by system.
+        android.widget.FrameLayout homeRoot =
+            new android.widget.FrameLayout(this);
+        homeRoot.setBackgroundColor(0xFF0A0A0C);
         LinearLayout home = new LinearLayout(this);
         home.setOrientation(LinearLayout.VERTICAL);
-        home.setBackgroundColor(0xFF0B0B0D);
-        home.setPadding((int)(20*den),(int)(28*den),(int)(20*den),(int)(20*den));
+        home.setPadding((int)(22*den),(int)(18*den),
+            (int)(22*den),(int)(20*den));
+        LinearLayout iconRow = new LinearLayout(this);
+        iconRow.setOrientation(LinearLayout.HORIZONTAL);
+        iconRow.setGravity(android.view.Gravity.END
+            | android.view.Gravity.CENTER_VERTICAL);
+        String[] iconGlyphs = {"\u2630", "\u24d8", "\u2699"};
+        String[] iconNames = {"Logs", "About", "Settings"};
+        final TextView[] iconViews = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            TextView iv = new TextView(this);
+            iv.setText(iconGlyphs[i]);
+            iv.setTextSize(24);
+            iv.setTextColor(0xFFD8D8DE);
+            iv.setGravity(android.view.Gravity.CENTER);
+            iv.setContentDescription(iconNames[i]);
+            iconViews[i] = iv;
+            iconRow.addView(iv, new LinearLayout.LayoutParams(
+                (int)(48*den), (int)(48*den)));
+        }
+        home.addView(iconRow, new LinearLayout.LayoutParams(-1,-2));
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(28); title.setTextColor(0xFFEEEEEE);
-        home.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText("Guests"); sub.setTextSize(14);
-        sub.setTextColor(0xFF9E9EA7);
-        home.addView(sub);
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding((int)(20*den),(int)(20*den),(int)(20*den),(int)(20*den));
-        android.graphics.drawable.GradientDrawable cardBg =
-            new android.graphics.drawable.GradientDrawable();
-        cardBg.setColor(0xFF1C1C1E); cardBg.setCornerRadius(20*den);
-        card.setBackground(cardBg);
+        title.setTextSize(40);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(0xFFF2F2F5);
+        LinearLayout.LayoutParams titleLp =
+            new LinearLayout.LayoutParams(-2,-2);
+        titleLp.topMargin = (int)(10*den);
+        home.addView(title, titleLp);
         boolean hasTree = new File(guestRoot(),
             "system/bin/servicemanager").exists();
+        // Coloured guest card, left column like AE home.
+        android.widget.FrameLayout card =
+            new android.widget.FrameLayout(this);
+        android.graphics.drawable.GradientDrawable cardBg =
+            new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable
+                    .Orientation.TL_BR,
+                hasTree ? new int[]{0xFF12B5A5, 0xFF1DB954}
+                        : new int[]{0xFF3A3A40, 0xFF232328});
+        cardBg.setCornerRadius(28*den);
+        card.setBackground(cardBg);
+        TextView cardTag = new TextView(this);
+        cardTag.setText(hasTree ? "STOCK" : "EMPTY");
+        cardTag.setTextSize(14);
+        cardTag.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        cardTag.setTextColor(0xFFFFFFFF);
+        android.widget.FrameLayout.LayoutParams tagLp =
+            new android.widget.FrameLayout.LayoutParams(-2,-2);
+        tagLp.setMargins((int)(18*den),(int)(16*den),0,0);
+        card.addView(cardTag, tagLp);
+        TextView cardMenu = new TextView(this);
+        cardMenu.setText("\u22ee");
+        cardMenu.setTextSize(22);
+        cardMenu.setTextColor(0xFFFFFFFF);
+        cardMenu.setGravity(android.view.Gravity.CENTER);
+        cardMenu.setContentDescription("Guest menu");
+        android.widget.FrameLayout.LayoutParams cmLp =
+            new android.widget.FrameLayout.LayoutParams(
+                (int)(40*den),(int)(40*den));
+        cmLp.gravity = android.view.Gravity.TOP
+            | android.view.Gravity.END;
+        cmLp.setMargins(0,(int)(8*den),(int)(6*den),0);
+        card.addView(cardMenu, cmLp);
+        LinearLayout cardMid = new LinearLayout(this);
+        cardMid.setOrientation(LinearLayout.VERTICAL);
+        cardMid.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         TextView big = new TextView(this);
         big.setText(hasTree ? "2.3" : "+");
-        big.setTextSize(44); big.setTextColor(0xFFEEEEEE);
-        card.addView(big);
+        big.setTextSize(52);
+        big.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        big.setTextColor(0xFFFFFFFF);
+        big.setGravity(android.view.Gravity.CENTER);
+        cardMid.addView(big);
         TextView api = new TextView(this);
         api.setText(hasTree ? "API 10" : "Import firmware");
-        api.setTextSize(13); api.setTextColor(0xFF9E9EA7);
-        card.addView(api);
+        api.setTextSize(14);
+        api.setTextColor(0xE6FFFFFF);
+        api.setGravity(android.view.Gravity.CENTER);
+        cardMid.addView(api);
+        android.widget.FrameLayout.LayoutParams midLp =
+            new android.widget.FrameLayout.LayoutParams(-1,-2);
+        midLp.gravity = android.view.Gravity.CENTER;
+        card.addView(cardMid, midLp);
+        TextView play = new TextView(this);
+        play.setText("\u25b6");
+        play.setTextSize(22);
+        play.setTextColor(0xFF0B3D2E);
+        play.setGravity(android.view.Gravity.CENTER);
+        play.setContentDescription("Start guest");
+        android.graphics.drawable.GradientDrawable playBg =
+            new android.graphics.drawable.GradientDrawable();
+        playBg.setShape(
+            android.graphics.drawable.GradientDrawable.OVAL);
+        playBg.setColor(0xFFFFFFFF);
+        play.setBackground(playBg);
+        android.widget.FrameLayout.LayoutParams playLp =
+            new android.widget.FrameLayout.LayoutParams(
+                (int)(58*den),(int)(58*den));
+        playLp.gravity = android.view.Gravity.BOTTOM
+            | android.view.Gravity.END;
+        playLp.setMargins(0,0,(int)(16*den),(int)(16*den));
+        card.addView(play, playLp);
+        LinearLayout.LayoutParams cardLp =
+            new LinearLayout.LayoutParams(
+                (int)(184*den),(int)(204*den));
+        cardLp.topMargin = (int)(36*den);
+        home.addView(card, cardLp);
         TextView name = new TextView(this);
         name.setText(hasTree ? "Nexus S \u00b7 Android 2.3.6"
-            : "Pick the stock factory zip");
-        name.setTextSize(17); name.setTextColor(0xFFEEEEEE);
-        card.addView(name);
-        LinearLayout.LayoutParams cardLp =
-            new LinearLayout.LayoutParams(-1,-2);
-        cardLp.topMargin = (int)(24*den);
-        home.addView(card, cardLp);
-        homeView = home;
-        frame.addView(home, new android.widget.FrameLayout
+            : "No guest yet");
+        name.setTextSize(19);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setTextColor(0xFFF2F2F5);
+        LinearLayout.LayoutParams nameLp =
+            new LinearLayout.LayoutParams((int)(200*den),-2);
+        nameLp.topMargin = (int)(14*den);
+        nameLp.leftMargin = (int)(6*den);
+        home.addView(name, nameLp);
+        TextView spec = new TextView(this);
+        spec.setText(hasTree ? "480\u00d7800 \u00b7 API 10 \u00b7 imported"
+            : "Tap + to import the stock factory zip");
+        spec.setTextSize(13);
+        spec.setTextColor(0xFF9E9EA7);
+        LinearLayout.LayoutParams specLp =
+            new LinearLayout.LayoutParams((int)(220*den),-2);
+        specLp.topMargin = (int)(4*den);
+        specLp.leftMargin = (int)(6*den);
+        home.addView(spec, specLp);
+        homeRoot.addView(home, new android.widget.FrameLayout
             .LayoutParams(-1,-1));
-        card.setOnClickListener(new View.OnClickListener() {
+        TextView fab = new TextView(this);
+        fab.setText("+");
+        fab.setTextSize(34);
+        fab.setTextColor(0xFFFFFFFF);
+        fab.setGravity(android.view.Gravity.CENTER);
+        fab.setContentDescription("Import firmware");
+        android.graphics.drawable.GradientDrawable fabBg =
+            new android.graphics.drawable.GradientDrawable();
+        fabBg.setColor(0xFF0B5FA5);
+        fabBg.setCornerRadius(20*den);
+        fab.setBackground(fabBg);
+        android.widget.FrameLayout.LayoutParams fabLp =
+            new android.widget.FrameLayout.LayoutParams(
+                (int)(68*den),(int)(68*den));
+        fabLp.gravity = android.view.Gravity.BOTTOM
+            | android.view.Gravity.END;
+        fabLp.setMargins(0,0,(int)(22*den),(int)(26*den));
+        homeRoot.addView(fab, fabLp);
+        homeView = homeRoot;
+        frame.addView(homeRoot, new android.widget.FrameLayout
+            .LayoutParams(-1,-1));
+        View.OnClickListener cardClick =
+            new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (new File(guestRoot(),
                         "system/bin/servicemanager").exists()) {
@@ -842,6 +962,41 @@ public class MainActivity extends Activity {
                     i.setType("*/*");
                     startActivityForResult(i, REQ_IMPORT);
                 }
+            }
+        };
+        card.setOnClickListener(cardClick);
+        play.setOnClickListener(cardClick);
+        cardMenu.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                menuBtn.performClick();
+            }
+        });
+        fab.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_IMPORT);
+            }
+        });
+        iconViews[0].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                homeView.setVisibility(View.GONE);
+                logScroll.setVisibility(View.VISIBLE);
+                fbView.setVisibility(View.GONE);
+                scheduleLogRender();
+            }
+        });
+        iconViews[1].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Toast.makeText(MainActivity.this,
+                    "PaxDroid " + versionName(),
+                    Toast.LENGTH_LONG).show();
+            }
+        });
+        iconViews[2].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                menuBtn.performClick();
             }
         });
         setContentView(root);
