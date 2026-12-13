@@ -840,7 +840,7 @@ public class MainActivity extends Activity {
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
               + "Menu (top right) > Start.\n"
-            : no guest tree yet. Menu > Import firmware, pick the "
+            : "no guest tree yet. Menu > Import firmware, pick the "
               + "stock factory zip.\n");
     }
 
