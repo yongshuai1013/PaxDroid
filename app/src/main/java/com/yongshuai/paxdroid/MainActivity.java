@@ -526,12 +526,116 @@ public class MainActivity extends Activity {
                 long freeMb = mi.availMem / (1024 * 1024);
                 boolean tree = new File(guestRoot(),
                     "system/bin/servicemanager").exists();
-                statusView.setText("stage: display surface\n"
-                    + "stage: " + (tree ? "tree ready"
-                        : "no tree") + "\n"
-                    + "state: free memory, MB = " + freeMb);
+                if (statusView != null)
+                    statusView.setText("PaxDroid \u00b7 " + state
+                        + (tree ? "" : " \u00b7 no tree")
+                        + " \u00b7 " + freeMb + " MB free");
             }
         });
+    }
+
+    private void confirmClearData() {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Clear guest data?")
+            .setMessage("Guest settings and installed apps "
+                + "will be erased. Stop the guest first.")
+            .setPositiveButton("Clear",
+                new android.content.DialogInterface
+                    .OnClickListener() {
+                @Override public void onClick(
+                        android.content.DialogInterface d, int w) {
+                    new Thread(new Runnable() {
+                        @Override public void run() {
+                            clearGuestData();
+                        }
+                    }).start();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    // Bottom-strip key glyphs, line-drawn in the AE
+    // HoloNavigation shape (u-turn back, house home, menu
+    // bars, power arc) with a soft halo and press glow.
+    // Drawn here; no AE assets or fonts.
+    private class NavGlyphView extends View {
+        private final int kind;
+        NavGlyphView(Context c, int kind) {
+            super(c);
+            this.kind = kind;
+            setClickable(true);
+            setFocusable(true);
+        }
+        @Override protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            invalidate();
+        }
+        @Override protected void onDraw(
+                android.graphics.Canvas cv) {
+            float den = getResources()
+                .getDisplayMetrics().density;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float r = 13 * den;
+            android.graphics.Paint p =
+                new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            if (isPressed()) {
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                p.setColor(0x3333B5E5);
+                cv.drawCircle(cx, cy, 24 * den, p);
+            }
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            // halo pass, then ink pass (AE Holo shape)
+            for (int pass = 0; pass < 2; pass++) {
+                p.setStrokeWidth((pass == 0 ? 5f : 1.8f) * den);
+                p.setColor(pass == 0
+                    ? (isPressed() ? 0x59FFFFFF : 0x29FFFFFF)
+                    : 0xEBFFFFFF);
+                android.graphics.Path path =
+                    new android.graphics.Path();
+                if (kind == 0) { // back: u-turn arrow
+                    path.moveTo(cx - 2 * den, cy - r);
+                    path.lineTo(cx - r, cy - 4 * den);
+                    path.lineTo(cx - 2 * den, cy + 2 * den);
+                    cv.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(cx - r, cy - 4 * den);
+                    path.lineTo(cx + 6 * den, cy - 4 * den);
+                    path.arcTo(new android.graphics.RectF(
+                        cx - 2 * den, cy - 4 * den,
+                        cx + r, cy + r), -90, 180, false);
+                    path.lineTo(cx - 6 * den, cy + r - 4 * den);
+                    cv.drawPath(path, p);
+                } else if (kind == 1) { // home: house outline
+                    path.moveTo(cx - r, cy);
+                    path.lineTo(cx, cy - r);
+                    path.lineTo(cx + r, cy);
+                    cv.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(cx - 8 * den, cy - 3 * den);
+                    path.lineTo(cx - 8 * den, cy + r);
+                    path.lineTo(cx + 8 * den, cy + r);
+                    path.lineTo(cx + 8 * den, cy - 3 * den);
+                    cv.drawPath(path, p);
+                } else if (kind == 2) { // menu: three bars
+                    for (int i = -1; i <= 1; i++)
+                        cv.drawLine(cx - 9 * den,
+                            cy + i * 7 * den,
+                            cx + 9 * den, cy + i * 7 * den, p);
+                } else { // power: arc + stem
+                    path.arcTo(new android.graphics.RectF(
+                        cx - r, cy - r + 2 * den,
+                        cx + r, cy + r + 2 * den),
+                        -55, 290, true);
+                    cv.drawPath(path, p);
+                    cv.drawLine(cx, cy - r - 2 * den,
+                        cx, cy + 2 * den, p);
+                }
+            }
+        }
     }
 
     @Override
@@ -539,49 +643,24 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         if (getActionBar() != null) getActionBar().hide();
         float den = getResources().getDisplayMetrics().density;
-        // Simple functional shell, Android 4.4 KitKat Holo
-        // dark style (user 2026-12-11, same as ipaloader):
-        // Theme.Holo gives Holo buttons/typography; holo-blue
-        // divider under the title row. Desktop first, layout
-        // not fussed over. Real actions only.
+        // AE VmActivity shape (user 2026-12-13): guest screen
+        // fills the window, a top-right overflow button opens
+        // the host menu (log/power/actions), and a dark bottom
+        // navigation strip carries line-drawn keys
+        // (HoloNavigation glyphs, redrawn here, no AE assets).
+        // Lamp+state ride in a small pill top-left, AE LED /
+        // boot-pill position. No title row, no button grid.
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF000000);
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        int pad = (int) (8 * den);
-        titleRow.setPadding(pad, pad, pad, pad);
-        TextView title = new TextView(this);
-        title.setText("PaxDroid");
-        title.setTextSize(18);
-        title.setTextColor(0xFFEEEEEE);
-        titleRow.addView(title);
-        lampView = new View(this);
-        int dot = (int) (12 * den);
-        LinearLayout.LayoutParams lp =
-            new LinearLayout.LayoutParams(dot, dot);
-        lp.leftMargin = dot;
-        lampView.setLayoutParams(lp);
-        setLampDrawable(0xFFD32F2F);
-        titleRow.addView(lampView);
-        statusView = new TextView(this);
-        statusView.setTextSize(11);
-        statusView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        statusView.setTextColor(0xFFCCCCCC);
-        LinearLayout.LayoutParams stlp =
-            new LinearLayout.LayoutParams(0, -2, 1f);
-        stlp.leftMargin = dot;
-        titleRow.addView(statusView, stlp);
-        root.addView(titleRow);
-        View divider = new View(this);
-        divider.setBackgroundColor(0xFF33B5E5);
-        root.addView(divider, new LinearLayout.LayoutParams(
-            -1, Math.max(1, (int) (2 * den))));
+        android.widget.FrameLayout frame =
+            new android.widget.FrameLayout(this);
+        root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1f));
         fbView = new ImageView(this);
         fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         fbView.setBackgroundColor(0xFF000000);
-        root.addView(fbView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        frame.addView(fbView, new android.widget.FrameLayout
+            .LayoutParams(-1, -1));
         logView = new TextView(this);
         logView.setTextIsSelectable(true);
         logView.setTextSize(10);
@@ -589,54 +668,86 @@ public class MainActivity extends Activity {
         logView.setTextColor(0xFFEEEEEE);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(logView);
-        scroll.setBackgroundColor(0xFF111111);
+        scroll.setBackgroundColor(0xF2111111);
         logScroll = scroll;
         scroll.setVisibility(View.GONE);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        Button start = new Button(this);
-        start.setText("Start");
-        Button stop = new Button(this);
-        stop.setText("Stop");
-        Button logs = new Button(this);
-        logs.setText("Logs");
-        Button download = new Button(this);
-        download.setText("Log file");
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        Button[] r1 = {start, stop, logs, download};
-        for (Button b : r1)
-            row1.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
-        root.addView(row1);
-        Button imp = new Button(this);
-        imp.setText("Import firmware");
-        Button copy = new Button(this);
-        copy.setText("Copy log");
-        Button clearData = new Button(this);
-        clearData.setText("Clear data");
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.addView(imp, new LinearLayout.LayoutParams(0, -2, 1f));
-        row2.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
-        row2.addView(clearData, new LinearLayout.LayoutParams(0, -2, 1f));
-        root.addView(row2);
-        LinearLayout row3 = new LinearLayout(this);
-        row3.setOrientation(LinearLayout.HORIZONTAL);
+        frame.addView(scroll, new android.widget.FrameLayout
+            .LayoutParams(-1, -1));
+        int pad = (int) (8 * den);
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        pill.setPadding(pad, pad / 2, pad, pad / 2);
+        android.graphics.drawable.GradientDrawable pillBg =
+            new android.graphics.drawable.GradientDrawable();
+        pillBg.setColor(0xCC1C1C1E);
+        pillBg.setCornerRadius(999f);
+        pill.setBackground(pillBg);
+        lampView = new View(this);
+        int dot = (int) (12 * den);
+        lampView.setLayoutParams(
+            new LinearLayout.LayoutParams(dot, dot));
+        setLampDrawable(0xFFD32F2F);
+        pill.addView(lampView);
+        statusView = new TextView(this);
+        statusView.setTextSize(11);
+        statusView.setTextColor(0xFFEEEEEE);
+        LinearLayout.LayoutParams stlp =
+            new LinearLayout.LayoutParams(-2, -2);
+        stlp.leftMargin = pad;
+        pill.addView(statusView, stlp);
+        android.widget.FrameLayout.LayoutParams pillLp =
+            new android.widget.FrameLayout.LayoutParams(-2, -2);
+        pillLp.gravity = android.view.Gravity.TOP
+            | android.view.Gravity.START;
+        pillLp.setMargins(pad, pad, pad, pad);
+        frame.addView(pill, pillLp);
+        final TextView menuBtn = new TextView(this);
+        menuBtn.setText("\u22ee");
+        menuBtn.setTextSize(22);
+        menuBtn.setTextColor(0xFFEEEEEE);
+        menuBtn.setGravity(android.view.Gravity.CENTER);
+        menuBtn.setContentDescription("Menu");
+        android.graphics.drawable.GradientDrawable menuBg =
+            new android.graphics.drawable.GradientDrawable();
+        menuBg.setShape(
+            android.graphics.drawable.GradientDrawable.OVAL);
+        menuBg.setColor(0xCC2A2A2E);
+        menuBtn.setBackground(menuBg);
+        int menuSize = (int) (40 * den);
+        android.widget.FrameLayout.LayoutParams menuLp =
+            new android.widget.FrameLayout.LayoutParams(
+                menuSize, menuSize);
+        menuLp.gravity = android.view.Gravity.TOP
+            | android.view.Gravity.END;
+        menuLp.setMargins(pad, pad, pad, pad);
+        frame.addView(menuBtn, menuLp);
+        View hairline = new View(this);
+        hairline.setBackgroundColor(0xFF2A2A2E);
+        root.addView(hairline, new LinearLayout.LayoutParams(
+            -1, Math.max(1, (int) den)));
+        LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setBackgroundColor(0xFF111113);
         String[] keyNames = {"Back", "Home", "Menu", "Power"};
         final int[] keyCodes = {158, 172, 139, 116};
         for (int i = 0; i < keyNames.length; i++) {
-            Button kb = new Button(this);
-            kb.setText(keyNames[i]);
+            NavGlyphView kb = new NavGlyphView(this, i);
+            kb.setContentDescription(keyNames[i]);
             final int code = keyCodes[i];
             kb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
+                    v.performHapticFeedback(android.view
+                        .HapticFeedbackConstants.VIRTUAL_KEY);
                     if (code == 116) togglePower();
                     else if (code == 172) goHome();
                     else sendKey(code);
                 }
             });
-            row3.addView(kb, new LinearLayout.LayoutParams(0, -2, 1f));
+            navBar.addView(kb, new LinearLayout.LayoutParams(
+                0, (int) (56 * den), 1f));
         }
-        root.addView(row3);
+        root.addView(navBar);
         fbView.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v,
                     android.view.MotionEvent e) {
@@ -667,66 +778,60 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
         setStatus("not running");
-        start.setOnClickListener(new View.OnClickListener() {
+        menuBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                new Thread(new Runnable() {
-                    @Override public void run() { startStage2(); }
-                }).start();
-            }
-        });
-        stop.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { stopGuest(); }
-        });
-        logs.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean show = logScroll.getVisibility() != View.VISIBLE;
-                logScroll.setVisibility(show ? View.VISIBLE : View.GONE);
-                fbView.setVisibility(show ? View.GONE : View.VISIBLE);
-                if (show) scheduleLogRender();
-            }
-        });
-        download.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { downloadLog(); }
-        });
-        imp.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                startActivityForResult(i, REQ_IMPORT);
-            }
-        });
-        copy.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                ClipboardManager cm = (ClipboardManager)
-                    getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("paxdroid",
-                    log.toString()));
-                Toast.makeText(MainActivity.this, "copied",
-                    Toast.LENGTH_SHORT).show();
-            }
-        });
-        clearData.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new android.app.AlertDialog.Builder(MainActivity.this)
-                    .setTitle("Clear guest data?")
-                    .setMessage("Guest settings and installed apps "
-                        + "will be erased. Stop the guest first.")
-                    .setPositiveButton("Clear",
-                        new android.content.DialogInterface
-                            .OnClickListener() {
-                        @Override public void onClick(
-                                android.content.DialogInterface d,
-                                int w) {
+                android.widget.PopupMenu pm =
+                    new android.widget.PopupMenu(
+                        MainActivity.this, v);
+                String[] items = {"Start", "Stop",
+                    "Import firmware", "Logs", "Log file",
+                    "Copy log", "Clear data"};
+                for (String it : items) pm.getMenu().add(it);
+                pm.setOnMenuItemClickListener(
+                    new android.widget.PopupMenu
+                        .OnMenuItemClickListener() {
+                    @Override public boolean onMenuItemClick(
+                            android.view.MenuItem mi) {
+                        String t = String.valueOf(mi.getTitle());
+                        if ("Start".equals(t)) {
                             new Thread(new Runnable() {
                                 @Override public void run() {
-                                    clearGuestData();
+                                    startStage2();
                                 }
                             }).start();
+                        } else if ("Stop".equals(t)) {
+                            stopGuest();
+                        } else if ("Import firmware".equals(t)) {
+                            Intent i = new Intent(
+                                Intent.ACTION_OPEN_DOCUMENT);
+                            i.addCategory(Intent.CATEGORY_OPENABLE);
+                            i.setType("*/*");
+                            startActivityForResult(i, REQ_IMPORT);
+                        } else if ("Logs".equals(t)) {
+                            boolean show = logScroll.getVisibility()
+                                != View.VISIBLE;
+                            logScroll.setVisibility(show
+                                ? View.VISIBLE : View.GONE);
+                            fbView.setVisibility(show
+                                ? View.GONE : View.VISIBLE);
+                            if (show) scheduleLogRender();
+                        } else if ("Log file".equals(t)) {
+                            downloadLog();
+                        } else if ("Copy log".equals(t)) {
+                            ClipboardManager cm = (ClipboardManager)
+                                getSystemService(
+                                    Context.CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(ClipData.newPlainText(
+                                "paxdroid", log.toString()));
+                            Toast.makeText(MainActivity.this,
+                                "copied", Toast.LENGTH_SHORT).show();
+                        } else if ("Clear data".equals(t)) {
+                            confirmClearData();
                         }
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+                        return true;
+                    }
+                });
+                pm.show();
             }
         });
         append("PaxDroid " + versionName()
@@ -734,8 +839,8 @@ public class MainActivity extends Activity {
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
-              + "Tap Start.\n"
-            : "no guest tree yet. Tap Import firmware and pick the "
+              + "Menu (top right) > Start.\n"
+            : no guest tree yet. Menu > Import firmware, pick the "
               + "stock factory zip.\n");
     }
 
@@ -1127,8 +1232,18 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 try {
                     append(label + " exited rc=" + p.waitFor() + "\n");
-                    if (guestGreen
-                            && !"provisioned".equals(label))
+                    // 0.7.19 field: judgement PASS lamp=green,
+                    // then dumpsys-keyguard-boot probe exited
+                    // rc=0 and this turned lamp red while guest
+                    // sat unlocked on desktop. Only core guest
+                    // processes ending means guest fell;
+                    // transient probes/helpers (dumpsys, am-*,
+                    // getprop-probe, provisioned) exit normally.
+                    boolean core = "zygote".equals(label)
+                        || "servicemanager".equals(label)
+                        || "surfaceflinger".equals(label)
+                        || "binderd".equals(label);
+                    if (guestGreen && core)
                         setLamp(0xFFD32F2F,
                         label + " exited");
                 } catch (Exception ignored) {}
