@@ -51,6 +51,9 @@ public class MainActivity extends Activity {
     private volatile long fbFlipsSeen;
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
+    private volatile boolean guestRunning = false;
+    private View homeView;
+    private boolean retriedOnce = false;
 
     private volatile boolean sawBootCompleted;
     private volatile boolean tracesDumped;
@@ -204,6 +207,7 @@ public class MainActivity extends Activity {
     }
 
     private void sendKey(final int code) {
+        if (!guestRunning) { append("input: key " + code + " ignored (guest not running)\n"); return; }
         new Thread(new Runnable() {
             @Override public void run() {
                 sendEv(1, code, 1);
@@ -225,6 +229,7 @@ public class MainActivity extends Activity {
     // state: toggle screenOff, blank preview immediately,
     // still send POWER so guest keyguard wakes on next.
     private void togglePower() {
+        if (!guestRunning) { append("input: power ignored (guest not running)\n"); return; }
         // 0.7.4 field: Power off/on pressed back-to-back
         // (<1s apart in log); guest goToSleep had not
         // finished when wake arrived, SF blanked one page
@@ -488,6 +493,7 @@ public class MainActivity extends Activity {
     // Host sends key plus am HOME intent, the same proven
     // path desktop recovery uses.
     private void goHome() {
+        if (!guestRunning) { append("input: home ignored (guest not running)\n"); return; }
         sendKey(172);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -776,6 +782,68 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+
+        // AE Home shape: guest list first. Imported guest is a
+        // card (version/API/name); tap card -> fullscreen VM
+        // and Start. No guest -> import card. Overflow menu
+        // stays for logs/clear.
+        LinearLayout home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setBackgroundColor(0xFF0B0B0D);
+        home.setPadding((int)(20*den),(int)(28*den),(int)(20*den),(int)(20*den));
+        TextView title = new TextView(this);
+        title.setText("PaxDroid");
+        title.setTextSize(28); title.setTextColor(0xFFEEEEEE);
+        home.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText("Guests"); sub.setTextSize(14);
+        sub.setTextColor(0xFF9E9EA7);
+        home.addView(sub);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding((int)(20*den),(int)(20*den),(int)(20*den),(int)(20*den));
+        android.graphics.drawable.GradientDrawable cardBg =
+            new android.graphics.drawable.GradientDrawable();
+        cardBg.setColor(0xFF1C1C1E); cardBg.setCornerRadius(20*den);
+        card.setBackground(cardBg);
+        boolean hasTree = new File(guestRoot(),
+            "system/bin/servicemanager").exists();
+        TextView big = new TextView(this);
+        big.setText(hasTree ? "2.3" : "+");
+        big.setTextSize(44); big.setTextColor(0xFFEEEEEE);
+        card.addView(big);
+        TextView api = new TextView(this);
+        api.setText(hasTree ? "API 10" : "Import firmware");
+        api.setTextSize(13); api.setTextColor(0xFF9E9EA7);
+        card.addView(api);
+        TextView name = new TextView(this);
+        name.setText(hasTree ? "Nexus S \u00b7 Android 2.3.6"
+            : "Pick the stock factory zip");
+        name.setTextSize(17); name.setTextColor(0xFFEEEEEE);
+        card.addView(name);
+        LinearLayout.LayoutParams cardLp =
+            new LinearLayout.LayoutParams(-1,-2);
+        cardLp.topMargin = (int)(24*den);
+        home.addView(card, cardLp);
+        homeView = home;
+        frame.addView(home, new android.widget.FrameLayout
+            .LayoutParams(-1,-1));
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (new File(guestRoot(),
+                        "system/bin/servicemanager").exists()) {
+                    homeView.setVisibility(View.GONE);
+                    new Thread(new Runnable() {
+                        @Override public void run() { startStage2(); }
+                    }).start();
+                } else {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    startActivityForResult(i, REQ_IMPORT);
+                }
+            }
+        });
         setContentView(root);
         setStatus("not running");
         menuBtn.setOnClickListener(new View.OnClickListener() {
@@ -794,6 +862,7 @@ public class MainActivity extends Activity {
                             android.view.MenuItem mi) {
                         String t = String.valueOf(mi.getTitle());
                         if ("Start".equals(t)) {
+                            if (homeView != null) homeView.setVisibility(View.GONE);
                             new Thread(new Runnable() {
                                 @Override public void run() {
                                     startStage2();
@@ -2963,6 +3032,7 @@ public class MainActivity extends Activity {
     }
 
     private void startStage2() {
+        guestRunning = true;
         screenOff = false;
         provisionedInjected = false;
         lastPowerMs = 0;
@@ -3254,6 +3324,20 @@ public class MainActivity extends Activity {
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
                 pass ? "desktop criteria met" : "stage 2 failed");
             saveLog();
+            if (!pass && !retriedOnce) {
+                // 0.7.20 field: system_server died on framework
+                // resource -75 (114 hits, previous boot 0),
+                // zygote exited, judgement FAIL at t=10s.
+                // Intermittent guest resource mmap failure;
+                // restart guest once automatically.
+                retriedOnce = true;
+                append("stage 2 FAIL: auto-restart guest once\n");
+                stopGuest();
+                Thread.sleep(1500);
+                startStage2();
+                return;
+            }
+            if (pass) retriedOnce = false;
             // Stand test (stage 2 first milestone): after PASS,
             // watch the desktop stand for 5 minutes, one line
             // every 30s. Guest keeps running either way; Stop
@@ -3311,6 +3395,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopGuest() {
+        guestRunning = false;
         synchronized (procs) {
             for (Process p : procs) p.destroy();
             procs.clear();
