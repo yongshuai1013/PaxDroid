@@ -45,57 +45,18 @@ public class ProvisionedReceiver extends BroadcastReceiver {
         } catch (Throwable e) {
             Log.e("PaxProvisioned", "provisioned: failed " + e);
         }
-        // 0.7.13 field: put=true readback=1 yet no lockscreen
-        // and UsbService still "Device not provisioned" at boot:
-        // PM erases every package data each boot (uid 0 -> assigned,
-        // packages.xml never persists), so provisioned never
-        // survives to keyguard construction, and host-panel Power
-        // gives no guest wake event to show it. Force show in
-        // session: disable+reenable keyguard (reenable transition
-        // calls doKeyguardLocked when provisioned).
+        // 0.7.24 field: unlock works, then a SECOND lockscreen
+        // appears and touch dies (flips stall, nz1=0). Cause:
+        // this receiver still force-showed keyguard every boot
+        // (disable+reenable + DELAYED_KEYGUARD seq 0..8), a
+        // workaround from before owner map persisted
+        // device_provisioned (0.7.17). Boot lockscreen is now
+        // native; the forced second show lands after unlock
+        // with restrictedInput=true and SF flips stop.
+        // Retired: provisioned put + connectivity only.
         if ("com.yongshuai.paxdroid.PROVISION".equals(i.getAction())) {
-            try {
-                KeyguardManager km = (KeyguardManager)
-                    ctx.getSystemService(Context.KEYGUARD_SERVICE);
-                KeyguardManager.KeyguardLock lock =
-                    km.newKeyguardLock("paxdroid");
-                lock.disableKeyguard();
-                lock.reenableKeyguard();
-                Log.i("PaxProvisioned",
-                    "keyguard: disable+reenable sent");
-                // 0.7.14 field: disable+reenable sent, still no
-                // lockscreen. GB KeyguardViewMediator shows via
-                // DELAYED_KEYGUARD_ACTION broadcast carrying a
-                // sequence number; send seq 0..8 to cover the
-                // mediator's current sequence, then read back
-                // restricted-input mode after 1.5s as proof.
-                for (int seq = 0; seq <= 8; seq++) {
-                    Intent dk = new Intent(
-                        "com.android.internal.policy.impl."
-                        + "PhoneWindowManager.DELAYED_KEYGUARD");
-                    dk.putExtra("seq", seq);
-                    ctx.sendBroadcast(dk);
-                }
-                Log.i("PaxProvisioned",
-                    "keyguard: DELAYED_KEYGUARD seq 0..8 sent");
-                final KeyguardManager fkm = km;
-                new Thread(new Runnable() {
-                    @Override public void run() {
-                        try { Thread.sleep(1500); }
-                        catch (Exception e) {}
-                        try {
-                            Log.i("PaxProvisioned",
-                                "keyguard: restrictedInput="
-                                + fkm.inKeyguardRestrictedInputMode());
-                        } catch (Throwable e) {
-                            Log.e("PaxProvisioned",
-                                "keyguard readback: " + e);
-                        }
-                    }
-                }).start();
-            } catch (Throwable e) {
-                Log.e("PaxProvisioned", "keyguard: failed " + e);
-            }
+            Log.i("PaxProvisioned",
+                "keyguard: native boot lockscreen, no force-show");
         }
         sendFakeWifiConnected(ctx);
         scheduleRepeat(ctx);
