@@ -504,11 +504,7 @@ static int fbwait_open_wake(int flags)
 /* Описатель узла ожидания номер [node]: 1 — перехвачено, в *fd описатель или −1 (errno выставлен). */
 static int fbwait_open(int node, int flags, int *fd)
 {
-    if ((flags & O_ACCMODE) != O_RDONLY) {
-        errno = EACCES;
-        *fd = -1;
-        return 1;
-    }
+    /* GB SurfaceFlinger opens O_RDWR; AE nodes accept it. */
     *fd = FBWAIT_NODES[node].sleeps ? fbwait_open_sleep(flags) : fbwait_open_wake(flags);
     return 1;
 }

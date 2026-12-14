@@ -264,14 +264,14 @@ public class MainActivity extends Activity {
         // Lockscreen now comes from persisted
         // device_provisioned=1 at boot (keyguard constructed
         // provisioned), swipe unlock via touch bridge.
-        append("input: power host panel only (guest sleep"
-            + " early-suspend deadlocks SF flips)\n");
+        append("input: power -> guest KEY_POWER 116 (AE native)\n");
+        sendKey(116);
         // 0.7.13 field: not stuck anymore but no lockscreen:
         // provisioned is erased by PM every boot (uid 0) and
         // host-panel wake gives guest no wake event. On wake,
         // re-send PROVISION so helper re-puts provisioned and
         // disable+reenable forces keyguard show.
-        if (!off) {
+        if (false) {
             new Thread(new Runnable() {
                 @Override public void run() {
                     try {
@@ -471,6 +471,7 @@ public class MainActivity extends Activity {
                     append("[system-broadcast failed: " + e
                         + "]\n");
                 }
+                if (!"boot".equals(why)) return;
                 try { Thread.sleep(800); }
                 catch (Exception ignored) {}
                 try {
@@ -2393,7 +2394,8 @@ public class MainActivity extends Activity {
     // no host power state is touched.
     private void ensureSysFiles() {
         String[][] files = {
-            {"sys/power/state", "on\n"},
+            {"sys/power/state", ""},
+            {"sys/power/autosleep", ""},
             {"sys/power/wake", "awake\n"},
             {"sys/power/wake_lock", ""},
             {"sys/power/wake_unlock", ""},
@@ -2454,7 +2456,8 @@ public class MainActivity extends Activity {
         // "awake", wait_for_fb_wake answers "awake" at once,
         // wait_for_fb_sleep blocks (qemu guest_fs fbwait).
         String[][] powerReset = {
-            {"sys/power/state", "on\n"},
+            {"sys/power/state", ""},
+            {"sys/power/autosleep", ""},
             {"sys/power/wake", "awake\n"},
             {"sys/android_power/state", "wake\n"},
             {"sys/android_power/request_state", "wake\n"},
