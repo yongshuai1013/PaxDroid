@@ -231,6 +231,18 @@ public class MainActivity extends Activity {
     // still send POWER so guest keyguard wakes on next.
     private void togglePower() {
         if (!guestRunning) { append("input: power ignored (guest not running)\n"); return; }
+        // 0.7.25 field: Power pressed during boot sent to
+        // 0 input sessions yet toggled host screenOff, so
+        // the next press (host "on") delivered the first
+        // real KEY_POWER to the guest, SF blanked nz1=0
+        // and flips stalled -- lockscreen frozen, moves
+        // delivered, no flips. Ignore Power until boot
+        // completed and an input session is connected;
+        // host panel state must never desync from guest.
+        if (!sawBootCompleted || inputClients.isEmpty()) {
+            append("input: power ignored (boot/input not ready)\n");
+            return;
+        }
         // 0.7.4 field: Power off/on pressed back-to-back
         // (<1s apart in log); guest goToSleep had not
         // finished when wake arrived, SF blanked one page
@@ -240,8 +252,11 @@ public class MainActivity extends Activity {
         // Enforce a minimum panel-state dwell: delay the
         // POWER key so sleep/wake complete in order.
         long now = System.currentTimeMillis();
-        long wait = 1200 - (now - lastPowerMs);
-        lastPowerMs = now + Math.max(0, wait);
+        if (now - lastPowerMs < 1200) {
+            append("input: power ignored (dwell)\n");
+            return;
+        }
+        lastPowerMs = now;
         screenOff = !screenOff;
         final boolean off = screenOff;
         append("input: power -> screen "
@@ -264,8 +279,12 @@ public class MainActivity extends Activity {
         // Lockscreen now comes from persisted
         // device_provisioned=1 at boot (keyguard constructed
         // provisioned), swipe unlock via touch bridge.
-        append("input: power -> guest KEY_POWER 116 (AE native)\n");
-        sendKey(116);
+        // 0.7.25: guest KEY_POWER blanks SF and wake
+        // flips never resume (wait_for_fb open fails in
+        // guest, early-suspend path dead) -- same stall
+        // as 0.7.12/0.7.24. Host panel only, as 0.7.13:
+        // boot lockscreen is native, unlock by touch.
+        append("input: power -> host panel only (no KEY_POWER to guest)\n");
         // 0.7.13 field: not stuck anymore but no lockscreen:
         // provisioned is erased by PM every boot (uid 0) and
         // host-panel wake gives guest no wake event. On wake,
