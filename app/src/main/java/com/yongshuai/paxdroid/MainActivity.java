@@ -406,6 +406,13 @@ public class MainActivity extends Activity {
                     // the guest again in the native shape.
                     append("input: wake flips stalled at "
                         + flipsAtWake + " (no resend)\n");
+                } else if (fbFlipsSeen - flipsAtWake < 10) {
+                    // 0.7.29 inverted-power wakes moved flips
+                    // only +4/+5 vs +44/+47 for real wakes;
+                    // do not call that resumed.
+                    append("input: wake flips weak ("
+                        + flipsAtWake + " -> " + fbFlipsSeen
+                        + ", possible inverted power)\n");
                 } else {
                     append("input: wake flips resumed ("
                         + flipsAtWake + " -> " + fbFlipsSeen
@@ -787,7 +794,10 @@ public class MainActivity extends Activity {
             }
             append("host: resumed, guest kept awake"
                 + " (no POWER to guest)\n");
-            sendSystemStateBroadcasts("resume");
+            // 0.7.29 field: resume SCREEN_ON broadcast landed
+            // while guest was power-off/inverted and fed the
+            // desync. Boot broadcasts only; native wake comes
+            // from KEY_POWER alone (AE shape).
         }
     }
     @Override protected void onPause() {
@@ -2073,6 +2083,24 @@ public class MainActivity extends Activity {
             db.execSQL("INSERT OR REPLACE INTO"
                 + " secure(name,value) VALUES"
                 + "('lock_screen_disabled','0')");
+            // 0.7.29 field: first two power cycles unlocked
+            // fine, then host paused ~70s; guest's own
+            // screen_off_timeout slept the guest (flips
+            // 298->300, nz1=0) while host screenOff stayed
+            // false. Every Power after that was inverted:
+            // host "off" woke the guest (wakeWhenReadyLocked
+            // in the off segment), host "on" slept it, preview
+            // kept the stale lockscreen frame and swipes were
+            // delivered to a sleeping guest (flips +4/+5, no
+            // wakeWhenReadyLocked on wake). AE shape: guest
+            // auto screen-off disabled, only host Power sleeps
+            // the guest, so the two states cannot desync.
+            db.execSQL("INSERT OR REPLACE INTO"
+                + " system(name,value) VALUES"
+                + "('screen_off_timeout','2147483647')");
+            db.execSQL("INSERT OR REPLACE INTO"
+                + " system(name,value) VALUES"
+                + "('stay_on_while_plugged_in','7')");
             if (db.getVersion() == 0) db.setVersion(57);
             db.close();
             append("taming: settings.db "
