@@ -229,6 +229,20 @@ public class MainActivity extends Activity {
     // page and the guest looked stuck. Host owns panel
     // state: toggle screenOff, blank preview immediately,
     // still send POWER so guest keyguard wakes on next.
+    private void writeScreenState(boolean off) {
+        try {
+            File f = new File(guestRoot(),
+                "sys/power/.paxdroid-screen");
+            f.getParentFile().mkdirs();
+            FileOutputStream out = new FileOutputStream(f);
+            out.write((off ? "off\n" : "on\n")
+                .getBytes(StandardCharsets.UTF_8));
+            out.close();
+        } catch (Exception e) {
+            append("[screen state: " + e + "]\n");
+        }
+    }
+
     private void togglePower() {
         if (!guestRunning) { append("input: power ignored (guest not running)\n"); return; }
         // 0.7.25 field: Power pressed during boot sent to
@@ -293,6 +307,9 @@ public class MainActivity extends Activity {
         // the guest native PhoneWindowManager (AE shape):
         // sleep shows native lockscreen on wake. Host
         // screenOff only blanks the preview meanwhile.
+        // 0.7.28: stateful fbwait -- host screen state file
+        // feeds qemu wait_for_fb_sleep/wake transitions.
+        writeScreenState(off);
         append("input: power -> KEY_POWER to guest (native lockscreen)\n");
         sendKey(116);
         if (!off) wakeWatchdog();
@@ -2519,6 +2536,7 @@ public class MainActivity extends Activity {
                 append("skeleton: removed planted " + fbwait[i]
                     + " (qemu answers fb-wait nodes)\n");
         }
+        writeScreenState(false);
         append("skeleton: /sys power/led nodes ready\n");
     }
 

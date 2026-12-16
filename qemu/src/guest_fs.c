@@ -47,6 +47,8 @@
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <time.h>
 
 #include "guest_fs.h"
 #include "guest_fwinit.h"
@@ -430,6 +432,8 @@ static const struct {
 } FBWAIT_NODES[] = {
     { "/sys/power/wait_for_fb_sleep", 1 },
     { "/sys/power/wait_for_fb_wake",  0 },
+    { "/sys/android_power/wait_for_fb_sleep", 1 },
+    { "/sys/android_power/wait_for_fb_wake",  0 },
 };
 
 /* Ответ узла wait_for_fb_wake при горящем экране — как у ядра (sysfs отдаёт ровно эти пять байт, без перевода строки). */
@@ -501,11 +505,84 @@ static int fbwait_open_wake(int flags)
     return p[0];
 }
 
-/* Описатель узла ожидания номер [node]: 1 — перехвачено, в *fd описатель или −1 (errno выставлен). */
+/* PaxDroid 0.7.28: stateful fbwait. Field 0.7.27: SF still
+ * logged "Couldn't open wait_for_fb_*" and wake flips
+ * stalled at 200 after KEY_POWER blanked nz1=0. The old
+ * shape (sleep blocks forever, wake answers at once) is
+ * SENSES/AE "screen always on": GB early-suspend waits
+ * for the sleep node to RETURN when the screen blanks,
+ * then the wake node when it wakes; a sleep read that
+ * never returns leaves SF blanked and wake unprocessed.
+ * Host writes guest sys/power/.paxdroid-screen ("on"/
+ * "off") on every Power toggle; a per-open thread polls
+ * it and feeds one answer per matching transition
+ * (initial state counts), kernel-shaped strings. */
+struct fbwait_feed {
+    int wfd;
+    int sleeps;
+    char state_path[512];
+};
+static int fbwait_screen_off(const char *state_path)
+{
+    char buf[8] = {0};
+    int d = open(state_path, O_RDONLY);
+    if (d < 0) return 0;
+    ssize_t n = read(d, buf, sizeof buf - 1);
+    close(d);
+    return n >= 2 && buf[0] == 'o' && buf[1] == 'f';
+}
+static void *fbwait_feed_main(void *arg)
+{
+    struct fbwait_feed *f = arg;
+    int last = -1;
+    for (;;) {
+        int off = fbwait_screen_off(f->state_path);
+        if (off != last) {
+            last = off;
+            if ((f->sleeps && off) || (!f->sleeps && !off)) {
+                const char *msg = f->sleeps ? "sleeping\n" : FBWAIT_AWAKE;
+                size_t len = strlen(msg);
+                if (write(f->wfd, msg, len) != (ssize_t)len) break;
+            }
+        }
+        struct timespec ts = {0, 100 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
+    close(f->wfd);
+    free(f);
+    return NULL;
+}
 static int fbwait_open(int node, int flags, int *fd)
 {
-    /* GB SurfaceFlinger opens O_RDWR; AE nodes accept it. */
-    *fd = FBWAIT_NODES[node].sleeps ? fbwait_open_sleep(flags) : fbwait_open_wake(flags);
+    int p[2] = {-1, -1};
+    if (pipe2(p, O_CLOEXEC) < 0 || fbwait_flags(p[0], flags) < 0) {
+        int e = errno;
+        fprintf(stderr, "fbwait: open %s flags=%x failed errno=%d\n",
+                FBWAIT_NODES[node].name, flags, e);
+        if (p[0] >= 0) { close(p[0]); close(p[1]); }
+        errno = e;
+        *fd = -1;
+        return 1;
+    }
+    struct fbwait_feed *f = malloc(sizeof *f);
+    const char *host = path("/sys/power/.paxdroid-screen");
+    f->wfd = p[1];
+    f->sleeps = FBWAIT_NODES[node].sleeps;
+    snprintf(f->state_path, sizeof f->state_path, "%s",
+             host ? host : "/nonexistent/.paxdroid-screen");
+    pthread_t th;
+    if (pthread_create(&th, NULL, fbwait_feed_main, f) != 0) {
+        fprintf(stderr, "fbwait: thread failed %s errno=%d\n",
+                FBWAIT_NODES[node].name, errno);
+        close(p[1]);
+        free(f);
+    } else {
+        pthread_detach(th);
+    }
+    fprintf(stderr, "fbwait: open %s flags=%x fd=%d state=%s\n",
+            FBWAIT_NODES[node].name, flags, p[0],
+            host ? host : "(null)");
+    *fd = p[0];
     return 1;
 }
 
