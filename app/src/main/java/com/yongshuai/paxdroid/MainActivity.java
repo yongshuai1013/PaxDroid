@@ -46,6 +46,8 @@ public class MainActivity extends Activity {
     private volatile boolean fbPreviewRunning;
     private volatile boolean fbHasGoodFrame;
     private volatile boolean screenOff;
+    private java.io.FileDescriptor fbSleepFifo;
+    private java.io.FileDescriptor fbWakeFifo;
     private volatile boolean provisionedInjected;
     private volatile long lastPowerMs;
     private volatile long fbFlipsSeen;
@@ -243,6 +245,49 @@ public class MainActivity extends Activity {
         }
     }
 
+    private java.io.FileDescriptor plantFbwaitFifo(String rel) {
+        try {
+            File f = new File(guestRoot(), rel);
+            f.getParentFile().mkdirs();
+            boolean isFifo = false;
+            try {
+                isFifo = android.system.OsConstants.S_ISFIFO(
+                    android.system.Os.stat(f.getAbsolutePath()).st_mode);
+            } catch (Exception ignored) {}
+            if (!isFifo) {
+                if (f.exists()) f.delete();
+                android.system.Os.mkfifo(f.getAbsolutePath(), 0666);
+            }
+            java.io.FileDescriptor fd = android.system.Os.open(
+                f.getAbsolutePath(),
+                android.system.OsConstants.O_RDWR
+                    | android.system.OsConstants.O_NONBLOCK, 0);
+            // Drain stale transition bytes from a previous run.
+            byte[] buf = new byte[64];
+            try {
+                while (android.system.Os.read(fd, buf, 0, buf.length) > 0) {}
+            } catch (Exception ignored) {}
+            append("skeleton: fbwait fifo ready " + rel + "\n");
+            return fd;
+        } catch (Exception e) {
+            append("[fbwait fifo " + rel + ": " + e + "]\n");
+            return null;
+        }
+    }
+
+    private void feedFbwait(boolean off) {
+        java.io.FileDescriptor fd = off ? fbSleepFifo : fbWakeFifo;
+        if (fd == null) return;
+        try {
+            android.system.Os.write(fd,
+                new byte[]{(byte) (off ? 's' : 'a')}, 0, 1);
+            append("input: fbwait fifo fed "
+                + (off ? "sleep" : "wake") + "\n");
+        } catch (Exception e) {
+            append("[fbwait feed: " + e + "]\n");
+        }
+    }
+
     private void togglePower() {
         if (!guestRunning) { append("input: power ignored (guest not running)\n"); return; }
         // 0.7.25 field: Power pressed during boot sent to
@@ -310,6 +355,7 @@ public class MainActivity extends Activity {
         // 0.7.28: stateful fbwait -- host screen state file
         // feeds qemu wait_for_fb_sleep/wake transitions.
         writeScreenState(off);
+        feedFbwait(off);
         append("input: power -> KEY_POWER to guest (native lockscreen)\n");
         sendKey(116);
         if (!off) wakeWatchdog();
@@ -2528,14 +2574,21 @@ public class MainActivity extends Activity {
         // wake says "awake". Planted empty files (0.3.9)
         // disabled that and SF's early-suspend thread spun
         // give-up/return screen on instant EOF (0.4.0 field).
-        String[] fbwait = {"sys/power/wait_for_fb_sleep",
-            "sys/power/wait_for_fb_wake"};
-        for (int i = 0; i < fbwait.length; i++) {
-            File f = new File(guestRoot(), fbwait[i]);
-            if (f.exists() && f.delete())
-                append("skeleton: removed planted " + fbwait[i]
-                    + " (qemu answers fb-wait nodes)\n");
-        }
+        // 0.7.29: qemu fbwait intercept never fired on device
+        // (0.7.27/0.7.28: SF still "Couldn't open wait_for_fb_*",
+        // no fbwait open line in log) although unconditional on
+        // the exact guest path. Belt and braces: plant real
+        // FIFO nodes in the tree and feed one byte per Power
+        // transition from the host. SF opens O_RDWR (never
+        // blocks on a FIFO) and reads one byte; the host holds
+        // O_RDWR|O_NONBLOCK ends so reads block until the
+        // transition byte arrives. If the qemu intercept (now
+        // suffix-matched) claims the open first, the FIFOs are
+        // simply unused.
+        fbSleepFifo = plantFbwaitFifo("sys/power/wait_for_fb_sleep");
+        fbWakeFifo = plantFbwaitFifo("sys/power/wait_for_fb_wake");
+        plantFbwaitFifo("sys/android_power/wait_for_fb_sleep");
+        plantFbwaitFifo("sys/android_power/wait_for_fb_wake");
         writeScreenState(false);
         append("skeleton: /sys power/led nodes ready\n");
     }

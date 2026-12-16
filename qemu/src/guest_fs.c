@@ -442,8 +442,20 @@ static const char FBWAIT_AWAKE[] = "awake";
 /* Номер узла по гостевому пути; −1 — не узел ожидания. */
 static int fbwait_node(const char *gpath)
 {
-    for (size_t i = 0; i < ARRAY_SIZE(FBWAIT_NODES); i++) {
-        if (!strcmp(gpath, FBWAIT_NODES[i].name)) {
+    /* PaxDroid 0.7.29: suffix match. Field 0.7.28: SF still
+     * logged "Couldn't open wait_for_fb_*" and no fbwait open
+     * line reached the log, although the intercept is
+     * unconditional on the exact guest path -- so the path
+     * reaching try_open is not the bare guest path (translated
+     * host path under the guest tree, or a relative form).
+     * Match any path ENDING in /wait_for_fb_sleep|wake. */
+    size_t n = strlen(gpath);
+    static const char *const suffix[] = {
+        "/wait_for_fb_sleep", "/wait_for_fb_wake",
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(suffix); i++) {
+        size_t m = strlen(suffix[i]);
+        if (n >= m && !strcmp(gpath + n - m, suffix[i])) {
             return (int)i;
         }
     }
@@ -592,6 +604,10 @@ int guest_fs_try_open(const char *path, int flags, int *fd)
 
     /* Раньше раннего выхода «не /proc»: узлы — в /sys. */
     if (path) {
+        if (strstr(path, "wait_for_fb")) {
+            fprintf(stderr, "fbwait: try_open path=%s flags=%x\n",
+                    path, flags);
+        }
         int node = fbwait_node(path);
 
         /* PaxDroid 0.7.27: intercept unconditionally. The
