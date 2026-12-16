@@ -284,7 +284,18 @@ public class MainActivity extends Activity {
         // guest, early-suspend path dead) -- same stall
         // as 0.7.12/0.7.24. Host panel only, as 0.7.13:
         // boot lockscreen is native, unlock by touch.
-        append("input: power -> host panel only (no KEY_POWER to guest)\n");
+        // 0.7.27: fbwait open fixed in qemu guest_fs (the
+        // in-tree check fell back to the host /sys node, so
+        // the intercept was skipped and SF could not open
+        // wait_for_fb_*; early-suspend was dead, which is
+        // why guest KEY_POWER blanked and never resumed).
+        // With SF's fb-wait thread alive, send KEY_POWER to
+        // the guest native PhoneWindowManager (AE shape):
+        // sleep shows native lockscreen on wake. Host
+        // screenOff only blanks the preview meanwhile.
+        append("input: power -> KEY_POWER to guest (native lockscreen)\n");
+        sendKey(116);
+        if (!off) wakeWatchdog();
         // 0.7.13 field: not stuck anymore but no lockscreen:
         // provisioned is erased by PM every boot (uid 0) and
         // host-panel wake gives guest no wake event. On wake,
@@ -328,11 +339,10 @@ public class MainActivity extends Activity {
                 catch (Exception ignored) {}
                 if (screenOff) return;
                 if (fbFlipsSeen == flipsAtWake) {
+                    // Log only: resending POWER would sleep
+                    // the guest again in the native shape.
                     append("input: wake flips stalled at "
-                        + flipsAtWake
-                        + ", resending POWER + HOME intent\n");
-                    sendKey(116);
-                    goHome();
+                        + flipsAtWake + " (no resend)\n");
                 } else {
                     append("input: wake flips resumed ("
                         + flipsAtWake + " -> " + fbFlipsSeen

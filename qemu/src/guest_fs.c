@@ -447,7 +447,7 @@ static int fbwait_node(const char *gpath)
 }
 
 /* Есть ли узел в дереве гостя: /sys у гостя целиком под его корнем (патч 0059), и path() ведёт туда безусловно. */
-static int fbwait_in_tree(const char *gpath)
+static int __attribute__((unused)) fbwait_in_tree(const char *gpath)
 {
     const char *host = path(gpath);
 
@@ -517,7 +517,17 @@ int guest_fs_try_open(const char *path, int flags, int *fd)
     if (path) {
         int node = fbwait_node(path);
 
-        if (node >= 0 && !fbwait_in_tree(path)) {
+        /* PaxDroid 0.7.27: intercept unconditionally. The
+         * in-tree check used path(), which falls back to the
+         * HOST /sys when the node is absent from the tree;
+         * on the moto g51 host that node exists, so the
+         * intercept was skipped and the open then went to
+         * the tree, where the node is deliberately absent --
+         * SF logged "Couldn't open wait_for_fb_*" every boot
+         * and the early-suspend path stayed dead. AE shape:
+         * the nodes always answer (sleep blocks, wake says
+         * "awake"), tree contents do not matter. */
+        if (node >= 0) {
             return fbwait_open(node, flags, fd);
         }
     }
