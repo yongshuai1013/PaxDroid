@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     private volatile boolean provisionedInjected;
     private volatile long lastPowerMs;
     private volatile long fbFlipsSeen;
+    private volatile boolean fbBlanked;
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
     private volatile boolean guestRunning = false;
@@ -417,6 +418,37 @@ public class MainActivity extends Activity {
                     append("input: wake flips resumed ("
                         + flipsAtWake + " -> " + fbFlipsSeen
                         + ")\n");
+                }
+                // 0.7.30 field: cycles 1-3 unlocked, cycle 4
+                // wake flips weak (416->418), flip 419 nz1=0,
+                // swipes delivered, no flips; next host "off"
+                // woke the guest (wakeWhenReadyLocked in the
+                // off segment) -- inverted from then on.
+                // Cause: GB keyguard poke lock SHORT_TIMEOUT
+                // re-sleeps the guest ~6s after wake if the
+                // slider is not touched (mShortKeylightDelay
+                // default 6000, then SCREEN_OFF delay 0),
+                // while host screenOff stayed false. Seeded
+                // short_keylight_delay_ms=3600000 below; as a
+                // belt, if the fb is blanked ~9s after wake
+                // with weak flips the guest re-slept on its
+                // own: resync host to off (state file off,
+                // preview blank) so the next Power press
+                // wakes instead of inverting.
+                try { Thread.sleep(6000); }
+                catch (Exception ignored) {}
+                if (!screenOff && fbBlanked
+                        && fbFlipsSeen - flipsAtWake < 10) {
+                    screenOff = true;
+                    writeScreenState(true);
+                    append("input: guest re-slept after wake"
+                        + " (fb blanked, flips weak); host"
+                        + " resynced off, press Power to wake\n");
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            fbView.setImageBitmap(null);
+                        }
+                    });
                 }
             }
         }).start();
@@ -2101,6 +2133,15 @@ public class MainActivity extends Activity {
             db.execSQL("INSERT OR REPLACE INTO"
                 + " system(name,value) VALUES"
                 + "('stay_on_while_plugged_in','7')");
+            // 0.7.30 field: keyguard SHORT_TIMEOUT poke
+            // lock re-slept guest ~6s after wake (cycle 4
+            // weak flips, nz1=0, then inverted power).
+            // PMS mShortKeylightDelay reads secure
+            // short_keylight_delay_ms (default 6000);
+            // seed 1h so lockscreen waits for the user.
+            db.execSQL("INSERT OR REPLACE INTO"
+                + " secure(name,value) VALUES"
+                + "('short_keylight_delay_ms','3600000')");
             if (db.getVersion() == 0) db.setVersion(57);
             db.close();
             append("taming: settings.db "
@@ -3328,8 +3369,10 @@ public class MainActivity extends Activity {
                         }
                         if (nz[show] == 0 && fbHasGoodFrame) {
                             fbNonZeroPx = 0;
+                            fbBlanked = true;
                             continue; // keep last good frame
                         }
+                        if (nz[show] > 10000) fbBlanked = false;
                         int off = show * pageBytes;
                         for (int i = 0; i < px.length; i++) {
                             int v = (buf[off + i * 2] & 0xff)
