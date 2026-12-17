@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     private volatile long lastPowerMs;
     private volatile long fbFlipsSeen;
     private volatile boolean fbBlanked;
+    private volatile long inputMovesTotal;
     private volatile long guestStartMs;
     private volatile String guestState = "not running";
     private volatile boolean guestRunning = false;
@@ -195,8 +196,10 @@ public class MainActivity extends Activity {
             touchMoves = 0;
             return;
         }
-        if (action == android.view.MotionEvent.ACTION_MOVE)
+        if (action == android.view.MotionEvent.ACTION_MOVE) {
             touchMoves++;
+            inputMovesTotal++;
+        }
         sendEv(3, 0x39, 0); // ABS_MT_TRACKING_ID
         sendEv(3, 0x35, x); // ABS_MT_POSITION_X
         sendEv(3, 0x36, y); // ABS_MT_POSITION_Y
@@ -3280,19 +3283,21 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    // True-pixel fb preview: poll the fb0 backing file, decode
-    // RGB565, show it. No decoration, no overlay. Runs for the
-    // whole guest lifetime (not just until judgement): the
-    // desktop must stay on screen after PASS, 5-minute stand
-    // is the stage-2 milestone.
-    //
-    // 0.5.7 field: green lamp, fbPx=105372, PASS, but desktop
-    // "flashed once" then black. Cause in this loop: it always
-    // displayed the flip-file page, and when that page was
-    // blank it counted the OTHER page's pixels into fbPx yet
-    // still put the black page on screen. Fix: decode both
-    // pages, display a page that actually has a frame, and
-    // never replace a good frame with an all-black one.
+    // True-pixel fb preview. 0.7.32 smoothness segment 1:
+    // the old loop polled every 120ms (~8fps display cap),
+    // read both pages (1.5MB), scanned all 768k pixels,
+    // converted RGB565->ARGB8888 per pixel in Java and made
+    // a new Bitmap every tick, competing with the guest for
+    // CPU. Now: poll flip count every 16ms, read only when
+    // it changed and only the flip page (768KB), sample
+    // non-zero count (exact scan only near blank/threshold),
+    // copy RGB_565 straight into a reused double-buffered
+    // Bitmap. Fallback fuller-page read only when the flip
+    // page is status-bar-only/blank (0.6.1 shape); stick to
+    // flip page otherwise (0.7.0 tearing lesson); never
+    // replace a good frame with black (0.5.7 lesson).
+    // Measurement: perf line every 5s with guest flips/s,
+    // shown/s, input moves/s, tick work ms.
     private void startFbPreview() {
         if (fbPreviewRunning) return;
         fbPreviewRunning = true;
@@ -3301,100 +3306,143 @@ public class MainActivity extends Activity {
                 File fb = new File(guestRoot(), "dev/graphics/fb0");
                 File flipFile = new File(getFilesDir(), "fb-flip");
                 final int pageBytes = 480 * 800 * 2;
-                byte[] buf = new byte[pageBytes * 2];
-                int[] px = new int[480 * 800];
-                String lastState = "";
+                byte[] buf = new byte[pageBytes];
+                Bitmap[] bmps = new Bitmap[2];
+                int bmpIdx = 0;
+                java.io.RandomAccessFile fbRaf = null;
+                java.io.RandomAccessFile flipRaf = null;
+                long lastCount = Long.MIN_VALUE;
+                int lastShow = -1;
+                long winStartMs = System.currentTimeMillis();
+                long winFlips = -1, winShown = 0, winMoves = 0;
+                long shown = 0, skipped = 0;
+                long tickTotalNs = 0, tickMaxNs = 0, tickN = 0;
                 while (propRunning) {
                     try {
-                        Thread.sleep(120);
-                        if (!fb.exists() || fb.length() < buf.length)
+                        Thread.sleep(16);
+                        long nowMs = System.currentTimeMillis();
+                        if (nowMs - winStartMs >= 5000) {
+                            long dFlips = winFlips < 0 ? 0
+                                : Math.max(0, fbFlipsSeen - winFlips);
+                            long dMoves = inputMovesTotal - winMoves;
+                            if (dFlips > 0 || dMoves > 0) {
+                                double secs =
+                                    (nowMs - winStartMs) / 1000.0;
+                                append("perf: flips/s="
+                                    + Math.round(dFlips / secs)
+                                    + " shown/s="
+                                    + Math.round((shown - winShown)
+                                        / secs)
+                                    + " moves/s="
+                                    + Math.round(dMoves / secs)
+                                    + " tickMs avg="
+                                    + (tickN == 0 ? 0
+                                        : tickTotalNs / tickN
+                                            / 1000000)
+                                    + " max=" + tickMaxNs / 1000000
+                                    + " skipped=" + skipped + "\n");
+                            }
+                            winStartMs = nowMs;
+                            winFlips = fbFlipsSeen;
+                            winShown = shown;
+                            winMoves = inputMovesTotal;
+                            tickTotalNs = 0; tickMaxNs = 0; tickN = 0;
+                            skipped = 0;
+                        }
+                        if (!fb.exists()
+                                || fb.length() < pageBytes * 2L)
                             continue;
-                        // Flip state before and after reading the
-                        // backing file: if a flip lands mid-read
-                        // the page index no longer matches the
-                        // bytes, so skip this tick instead of
-                        // showing the page being drawn/cleared.
-                        long[] before = readFlip(flipFile);
-                        FileInputStream in = new FileInputStream(fb);
-                        int got = 0;
-                        while (got < buf.length) {
-                            int n = in.read(buf, got, buf.length - got);
-                            if (n < 0) break;
-                            got += n;
+                        if (flipRaf == null)
+                            flipRaf = new java.io.RandomAccessFile(
+                                flipFile, "r");
+                        if (fbRaf == null)
+                            fbRaf = new java.io.RandomAccessFile(
+                                fb, "r");
+                        long[] before = readFlip(flipRaf);
+                        if (before[1] < 0) continue;
+                        if (before[1] == lastCount) continue;
+                        long t0 = System.nanoTime();
+                        int flipPage = (int) (before[0] & 1);
+                        fbRaf.seek((long) flipPage * pageBytes);
+                        fbRaf.readFully(buf);
+                        long[] after = readFlip(flipRaf);
+                        if (after[1] != before[1]) {
+                            skipped++;
+                            continue; // flip mid-read, retry
                         }
-                        in.close();
-                        if (got < buf.length) continue;
-                        long[] after = readFlip(flipFile);
-                        if (before[1] != after[1]) continue;
+                        lastCount = after[1];
                         fbFlipsSeen = after[1];
-                        int flipPage = (int) (after[0] & 1);
-                        long[] nz = new long[2];
-                        for (int pg = 0; pg < 2; pg++) {
-                            int off = pg * pageBytes;
-                            for (int i = 0; i < pageBytes; i += 2)
-                                if (buf[off + i] != 0
-                                        || buf[off + i + 1] != 0)
-                                    nz[pg]++;
-                        }
-                        // Display the flip page when it has a
-                        // frame; otherwise the other page if it
-                        // has one (flip semantics / cleared back
-                        // buffer must not black the screen).
-                        // 0.6.1 field: desktop drew into the
-                        // non-flip page (nz0=24729) while the
-                        // flip page held status-bar only
-                        // (nz1=1206); showing flip page hid
-                        // the desktop and fbPx read 1200.
-                        // Display the fuller page.
-                        // 0.7.0 field: swipe looked fragmented.
-                        // Fuller-page picking flip-flopped
-                        // between the two buffers mid-animation
-                        // (each holds a different swipe offset),
-                        // tearing the frame. Stick to the flip
-                        // (completed) page whenever it has a
-                        // real frame; fuller-page fallback only
-                        // when flip page is status-bar-only
-                        // (the 0.6.1 shape).
+                        long nzFlip = sampledNz(buf);
                         int show = flipPage;
-                        if (nz[show] <= 10000
-                                && nz[1 - show] > nz[show])
-                            show = 1 - show;
-                        String state = "flipPage=" + flipPage
-                            + " flips=" + after[1]
-                            + " nz0=" + nz[0] + " nz1=" + nz[1]
-                            + " show=" + show;
-                        if (!state.equals(lastState)) {
-                            lastState = state;
-                            append("fb preview: " + state + "\n");
+                        long nzShow = nzFlip;
+                        long nzOther = -1;
+                        if (nzFlip <= 10000) {
+                            fbRaf.seek((long) (1 - flipPage)
+                                * pageBytes);
+                            byte[] other = new byte[pageBytes];
+                            fbRaf.readFully(other);
+                            long[] after2 = readFlip(flipRaf);
+                            if (after2[1] != before[1]) {
+                                skipped++;
+                                lastCount = Long.MIN_VALUE;
+                                continue;
+                            }
+                            nzOther = sampledNz(other);
+                            if (nzOther > nzFlip) {
+                                show = 1 - flipPage;
+                                nzShow = nzOther;
+                                buf = other;
+                            }
                         }
-                        if (nz[show] == 0 && fbHasGoodFrame) {
+                        if (show != lastShow) {
+                            lastShow = show;
+                            append("fb preview: flipPage="
+                                + flipPage + " flips=" + after[1]
+                                + " nzFlip=" + nzFlip
+                                + " nzOther=" + nzOther
+                                + " show=" + show + "\n");
+                        }
+                        if (nzShow == 0 && fbHasGoodFrame) {
                             fbNonZeroPx = 0;
                             fbBlanked = true;
                             continue; // keep last good frame
                         }
-                        if (nz[show] > 10000) fbBlanked = false;
-                        int off = show * pageBytes;
-                        for (int i = 0; i < px.length; i++) {
-                            int v = (buf[off + i * 2] & 0xff)
-                                | ((buf[off + i * 2 + 1] & 0xff) << 8);
-                            int r = ((v >> 11) & 0x1f) << 3;
-                            int g = ((v >> 5) & 0x3f) << 2;
-                            int b = (v & 0x1f) << 3;
-                            px[i] = 0xff000000 | (r << 16) | (g << 8) | b;
-                        }
-                        if (nz[show] != fbNonZeroPx) fbFrames++;
-                        fbNonZeroPx = nz[show];
-                        if (nz[show] > 10000) fbHasGoodFrame = true;
+                        if (nzShow > 10000) fbBlanked = false;
+                        fbNonZeroPx = nzShow;
+                        if (nzShow > 10000) fbHasGoodFrame = true;
                         if (screenOff) continue;
-                        final Bitmap bmp = Bitmap.createBitmap(px, 480, 800,
-                            Bitmap.Config.ARGB_8888);
+                        if (bmps[0] == null) {
+                            bmps[0] = Bitmap.createBitmap(480, 800,
+                                Bitmap.Config.RGB_565);
+                            bmps[1] = Bitmap.createBitmap(480, 800,
+                                Bitmap.Config.RGB_565);
+                        }
+                        bmpIdx ^= 1;
+                        final Bitmap bmp = bmps[bmpIdx];
+                        bmp.copyPixelsFromBuffer(
+                            java.nio.ByteBuffer.wrap(buf));
+                        long dt = System.nanoTime() - t0;
+                        tickTotalNs += dt; tickN++;
+                        if (dt > tickMaxNs) tickMaxNs = dt;
+                        shown++;
+                        fbFrames++;
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                if (!screenOff)
+                                if (!screenOff) {
                                     fbView.setImageBitmap(bmp);
+                                    fbView.invalidate();
+                                }
                             }
                         });
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        // Reopen on next tick (file recreated).
+                        try { if (fbRaf != null) fbRaf.close(); }
+                        catch (Exception ignored) {}
+                        try { if (flipRaf != null) flipRaf.close(); }
+                        catch (Exception ignored) {}
+                        fbRaf = null; flipRaf = null;
+                        lastCount = Long.MIN_VALUE;
+                    }
                 }
                 fbPreviewRunning = false;
             }
@@ -3403,23 +3451,34 @@ public class MainActivity extends Activity {
         t.start();
     }
 
+    // Non-zero pixel estimate: sample every 16th pixel;
+    // exact scan when estimate is near blank/threshold so
+    // fbBlanked and the 10000 judgement gate stay exact
+    // where they matter.
+    private long sampledNz(byte[] buf) {
+        long sampled = 0;
+        for (int i = 0; i < buf.length; i += 32)
+            if (buf[i] != 0 || buf[i + 1] != 0) sampled++;
+        long est = sampled * 16;
+        if (est >= 20000) return est;
+        long nz = 0;
+        for (int i = 0; i < buf.length; i += 2)
+            if (buf[i] != 0 || buf[i + 1] != 0) nz++;
+        return nz;
+    }
+
     // Flip file: 16 bytes LE {magic,page,count,pages}.
     // Returns {page,count}; {-1,-1} when unreadable/absent.
-    private long[] readFlip(File flipFile) {
-        try {
-            FileInputStream ff = new FileInputStream(flipFile);
-            byte[] w = new byte[16];
-            int n = ff.read(w);
-            ff.close();
-            if (n == 16) {
-                long page = (w[4] & 0xffL) | ((w[5] & 0xffL) << 8)
-                    | ((w[6] & 0xffL) << 16) | ((w[7] & 0xffL) << 24);
-                long count = (w[8] & 0xffL) | ((w[9] & 0xffL) << 8)
-                    | ((w[10] & 0xffL) << 16) | ((w[11] & 0xffL) << 24);
-                return new long[]{page, count};
-            }
-        } catch (Exception ignored) {}
-        return new long[]{-1, -1};
+    private long[] readFlip(java.io.RandomAccessFile raf)
+            throws Exception {
+        byte[] w = new byte[16];
+        raf.seek(0);
+        raf.readFully(w);
+        long page = (w[4] & 0xffL) | ((w[5] & 0xffL) << 8)
+            | ((w[6] & 0xffL) << 16) | ((w[7] & 0xffL) << 24);
+        long count = (w[8] & 0xffL) | ((w[9] & 0xffL) << 8)
+            | ((w[10] & 0xffL) << 16) | ((w[11] & 0xffL) << 24);
+        return new long[]{page, count};
     }
 
     private void startStage2() {
