@@ -912,19 +912,266 @@ public class MainActivity extends Activity {
         if (hairlineView != null)
             hairlineView.setVisibility(View.VISIBLE);
     }
+    // --- Material Design 3 tokens (0.7.35) ---
+    // Checked against m3.material.io: color roles,
+    // typography type scale, shape corner scale, top
+    // app bar, FAB, cards, lists, icon buttons, grids
+    // & spacing (48dp targets). Dark scheme roles from
+    // a teal seed; every fill paired with its on-role.
+    private static final int M3_SURFACE = 0xFF101613;
+    private static final int M3_SURFACE_CONTAINER_LOW =
+        0xFF181E1B;
+    private static final int M3_SURFACE_CONTAINER =
+        0xFF1C2320;
+    private static final int M3_SURFACE_CONTAINER_HIGH =
+        0xFF262E2A;
+    private static final int M3_ON_SURFACE = 0xFFDFE8E3;
+    private static final int M3_ON_SURFACE_VARIANT =
+        0xFFBFC9C3;
+    private static final int M3_OUTLINE_VARIANT =
+        0xFF3F4944;
+    private static final int M3_PRIMARY = 0xFF7BD8BE;
+    private static final int M3_ON_PRIMARY = 0xFF00382C;
+    private static final int M3_PRIMARY_CONTAINER =
+        0xFF005143;
+    private static final int M3_ON_PRIMARY_CONTAINER =
+        0xFF97F5DA;
+    private static final int M3_SECONDARY_CONTAINER =
+        0xFF3B4A44;
+    private static final int M3_ON_SECONDARY_CONTAINER =
+        0xFFD7E6DD;
+    private static final int M3_ERROR = 0xFFFFB4AB;
+    private int dp(float v) {
+        return Math.round(v * getResources()
+            .getDisplayMetrics().density);
+    }
+    // M3 type scale: size sp, medium = Roboto Medium.
+    private void m3Type(TextView t, float sp, boolean medium,
+            int color) {
+        t.setTextSize(sp);
+        t.setTypeface(medium
+            ? android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.NORMAL)
+            : android.graphics.Typeface.DEFAULT);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+    }
+    private android.graphics.drawable.Drawable m3Shape(
+            int color, float radiusDp) {
+        android.graphics.drawable.GradientDrawable g =
+            new android.graphics.drawable.GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+    // State layer: bounded ripple in the on-color at
+    // pressed opacity over the container shape.
+    private android.graphics.drawable.Drawable m3Ripple(
+            int color, float radiusDp, int rippleColor) {
+        android.graphics.drawable.RippleDrawable r =
+            new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(
+                    rippleColor),
+                m3Shape(color, radiusDp),
+                m3Shape(0xFFFFFFFF, radiusDp));
+        return r;
+    }
+    private static final int ICON_SETTINGS = 0;
+    private static final int ICON_PLAY = 1;
+    private static final int ICON_ADD = 2;
+    private static final int ICON_BACK = 3;
+    private static final int ICON_STOP = 4;
+    private static final int ICON_DOWNLOAD = 5;
+    private static final int ICON_LIST = 6;
+    private static final int ICON_COPY = 7;
+    private static final int ICON_DELETE = 8;
+    private static final int ICON_INFO = 9;
+    private static final int ICON_PHONE = 10;
+    // Material Symbols shape language, self-drawn
+    // 24dp glyphs; no asset files.
+    private class M3IconView extends View {
+        private final int kind;
+        private final int color;
+        M3IconView(int kind, int color) {
+            super(MainActivity.this);
+            this.kind = kind;
+            this.color = color;
+            setClickable(true);
+            setFocusable(true);
+        }
+        @Override protected void onDraw(
+                android.graphics.Canvas cv) {
+            float den = getResources()
+                .getDisplayMetrics().density;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            android.graphics.Paint p =
+                new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            p.setColor(color);
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            if (kind == ICON_SETTINGS) {
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                for (int i = 0; i < 8; i++) {
+                    cv.save();
+                    cv.rotate(i * 45f, cx, cy);
+                    cv.drawRoundRect(new android.graphics
+                        .RectF(cx - 2.2f * den, cy - 11 * den,
+                        cx + 2.2f * den, cy - 7 * den),
+                        1.2f * den, 1.2f * den, p);
+                    cv.restore();
+                }
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2.6f * den);
+                cv.drawCircle(cx, cy, 6.6f * den, p);
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                cv.drawCircle(cx, cy, 2.1f * den, p);
+            } else if (kind == ICON_PLAY) {
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                android.graphics.Path path =
+                    new android.graphics.Path();
+                path.moveTo(cx - 5 * den, cy - 8 * den);
+                path.lineTo(cx + 8 * den, cy);
+                path.lineTo(cx - 5 * den, cy + 8 * den);
+                path.close();
+                cv.drawPath(path, p);
+            } else if (kind == ICON_ADD) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2.2f * den);
+                cv.drawLine(cx - 8 * den, cy,
+                    cx + 8 * den, cy, p);
+                cv.drawLine(cx, cy - 8 * den,
+                    cx, cy + 8 * den, p);
+            } else if (kind == ICON_BACK) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2.2f * den);
+                android.graphics.Path path =
+                    new android.graphics.Path();
+                path.moveTo(cx + 9 * den, cy);
+                path.lineTo(cx - 8 * den, cy);
+                path.moveTo(cx - 2 * den, cy - 6 * den);
+                path.lineTo(cx - 8 * den, cy);
+                path.lineTo(cx - 2 * den, cy + 6 * den);
+                cv.drawPath(path, p);
+            } else if (kind == ICON_STOP) {
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                cv.drawRoundRect(new android.graphics.RectF(
+                    cx - 7 * den, cy - 7 * den,
+                    cx + 7 * den, cy + 7 * den),
+                    2 * den, 2 * den, p);
+            } else if (kind == ICON_DOWNLOAD) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2.2f * den);
+                android.graphics.Path path =
+                    new android.graphics.Path();
+                path.moveTo(cx, cy - 9 * den);
+                path.lineTo(cx, cy + 4 * den);
+                path.moveTo(cx - 5 * den, cy - 1 * den);
+                path.lineTo(cx, cy + 4 * den);
+                path.lineTo(cx + 5 * den, cy - 1 * den);
+                path.moveTo(cx - 8 * den, cy + 9 * den);
+                path.lineTo(cx + 8 * den, cy + 9 * den);
+                cv.drawPath(path, p);
+            } else if (kind == ICON_LIST) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2.2f * den);
+                for (int i = -1; i <= 1; i++) {
+                    float y = cy + i * 6 * den;
+                    cv.drawLine(cx - 2 * den, y,
+                        cx + 9 * den, y, p);
+                    p.setStyle(android.graphics.Paint.Style.FILL);
+                    cv.drawCircle(cx - 7 * den, y, 1.6f * den, p);
+                    p.setStyle(android.graphics.Paint
+                        .Style.STROKE);
+                }
+            } else if (kind == ICON_COPY) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2f * den);
+                cv.drawRoundRect(new android.graphics.RectF(
+                    cx - 3 * den, cy - 3 * den,
+                    cx + 9 * den, cy + 9 * den),
+                    2 * den, 2 * den, p);
+                android.graphics.Path path =
+                    new android.graphics.Path();
+                path.moveTo(cx + 3 * den, cy - 3 * den);
+                path.lineTo(cx + 3 * den, cy - 7 * den);
+                path.arcTo(new android.graphics.RectF(
+                    cx - 1 * den, cy - 9 * den,
+                    cx + 3 * den, cy - 5 * den),
+                    0, -90, false);
+                path.lineTo(cx - 7 * den, cy - 9 * den);
+                path.arcTo(new android.graphics.RectF(
+                    cx - 9 * den, cy - 9 * den,
+                    cx - 5 * den, cy - 5 * den),
+                    -90, -90, false);
+                path.lineTo(cx - 9 * den, cy + 3 * den);
+                cv.drawPath(path, p);
+            } else if (kind == ICON_DELETE) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2f * den);
+                android.graphics.Path path =
+                    new android.graphics.Path();
+                path.moveTo(cx - 8 * den, cy - 6 * den);
+                path.lineTo(cx + 8 * den, cy - 6 * den);
+                path.moveTo(cx - 3 * den, cy - 6 * den);
+                path.lineTo(cx - 3 * den, cy - 9 * den);
+                path.lineTo(cx + 3 * den, cy - 9 * den);
+                path.lineTo(cx + 3 * den, cy - 6 * den);
+                path.moveTo(cx - 6 * den, cy - 6 * den);
+                path.lineTo(cx - 5 * den, cy + 9 * den);
+                path.lineTo(cx + 5 * den, cy + 9 * den);
+                path.lineTo(cx + 6 * den, cy - 6 * den);
+                path.moveTo(cx, cy - 2 * den);
+                path.lineTo(cx, cy + 5 * den);
+                cv.drawPath(path, p);
+            } else if (kind == ICON_PHONE) {
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2f * den);
+                cv.drawRoundRect(new android.graphics.RectF(
+                    cx - 6 * den, cy - 10 * den,
+                    cx + 6 * den, cy + 10 * den),
+                    2 * den, 2 * den, p);
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                cv.drawCircle(cx, cy + 6.5f * den,
+                    1.4f * den, p);
+            } else { // info
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2f * den);
+                cv.drawCircle(cx, cy, 9 * den, p);
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                cv.drawCircle(cx, cy - 4.5f * den,
+                    1.6f * den, p);
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(2.2f * den);
+                cv.drawLine(cx, cy - 1 * den,
+                    cx, cy + 5.5f * den, p);
+            }
+        }
+    }
+    // Standard icon button: 48dp target, 24dp glyph,
+    // state-layer ripple clipped to a full circle.
+    private M3IconView m3IconButton(int kind, int color,
+            String desc) {
+        M3IconView v = new M3IconView(kind, color);
+        v.setContentDescription(desc);
+        v.setBackground(m3Ripple(0x00000000, 24,
+            (color & 0x00FFFFFF) | 0x1F000000));
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+            dp(48), dp(48)));
+        return v;
+    }
     private void rebuildHomeList() {
         if (homeList == null) return;
-        final float den = getResources().getDisplayMetrics().density;
         homeList.removeAllViews();
         java.util.List<String> slots = guestSlots();
         if (slots.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText("No guest yet\n"
                 + "Tap + to import the stock factory zip");
-            empty.setTextSize(15);
-            empty.setTextColor(0xFF8E94A3);
+            m3Type(empty, 16, false, M3_ON_SURFACE_VARIANT);
             empty.setGravity(android.view.Gravity.CENTER);
-            empty.setPadding(0, (int)(36*den), 0, (int)(36*den));
+            empty.setPadding(dp(16), dp(48), dp(16), dp(48));
             homeList.addView(empty,
                 new LinearLayout.LayoutParams(-1,-2));
             return;
@@ -936,88 +1183,95 @@ public class MainActivity extends Activity {
             if (rel == null) rel = "2.3";
             if (sdk == null) sdk = "10";
             if (model == null) model = "Nexus S";
+            // M3 filled card: surfaceContainerLow,
+            // medium shape (12dp), 16dp padding, 8dp gap.
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setPadding((int)(14*den),(int)(14*den),
-                (int)(10*den),(int)(14*den));
-            android.graphics.drawable.GradientDrawable rowBg =
-                new android.graphics.drawable.GradientDrawable();
-            rowBg.setColor(0xFF22252D);
-            rowBg.setCornerRadius(18*den);
-            row.setBackground(rowBg);
+            row.setMinimumHeight(dp(88));
+            row.setPadding(dp(16), dp(12), dp(4), dp(12));
+            row.setBackground(m3Ripple(
+                M3_SURFACE_CONTAINER_LOW, 12,
+                (M3_ON_SURFACE & 0x00FFFFFF) | 0x14000000));
+            row.setClickable(true);
+            row.setFocusable(true);
+            // Leading avatar: 40dp, secondaryContainer.
             TextView badge = new TextView(this);
             badge.setText(rel.length() > 3 ? rel.substring(0, 3) : rel);
-            badge.setTextSize(19);
-            badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            badge.setTextColor(0xFFFFFFFF);
+            m3Type(badge, 14, true, M3_ON_SECONDARY_CONTAINER);
             badge.setGravity(android.view.Gravity.CENTER);
-            android.graphics.drawable.GradientDrawable badgeBg =
-                new android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable
-                        .Orientation.TL_BR,
-                    new int[]{0xFF12B5A5, 0xFF1DB954});
-            badgeBg.setCornerRadius(14*den);
-            badge.setBackground(badgeBg);
+            badge.setBackground(m3Shape(
+                M3_SECONDARY_CONTAINER, 20));
             row.addView(badge, new LinearLayout.LayoutParams(
-                (int)(58*den),(int)(58*den)));
+                dp(40), dp(40)));
             LinearLayout texts = new LinearLayout(this);
             texts.setOrientation(LinearLayout.VERTICAL);
             TextView name = new TextView(this);
             name.setText(model + " \u00b7 Android " + rel
                 + (slot.equals("guest") ? ""
                    : " (" + slot + ")"));
-            name.setTextSize(16);
-            name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            name.setTextColor(0xFFF2F3F7);
+            m3Type(name, 16, true, M3_ON_SURFACE);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils
+                .TruncateAt.END);
             texts.addView(name);
+            boolean live = guestRunning && slot.equals(activeGuest);
             TextView spec = new TextView(this);
             spec.setText("480\u00d7800 \u00b7 API " + sdk
-                + " \u00b7 imported");
-            spec.setTextSize(12);
-            spec.setTextColor(0xFF8E94A3);
-            texts.addView(spec);
+                + " \u00b7 " + (live
+                    ? (guestGreen ? "Running" : "Starting")
+                    : "Stopped"));
+            m3Type(spec, 14, false, M3_ON_SURFACE_VARIANT);
+            spec.setSingleLine(true);
+            spec.setEllipsize(android.text.TextUtils
+                .TruncateAt.END);
+            LinearLayout.LayoutParams specLp =
+                new LinearLayout.LayoutParams(-2,-2);
+            specLp.topMargin = dp(2);
+            texts.addView(spec, specLp);
             LinearLayout.LayoutParams textsLp =
                 new LinearLayout.LayoutParams(0,-2,1f);
-            textsLp.leftMargin = (int)(14*den);
+            textsLp.leftMargin = dp(16);
             row.addView(texts, textsLp);
             View lamp = new View(this);
             android.graphics.drawable.GradientDrawable lampBg =
                 new android.graphics.drawable.GradientDrawable();
             lampBg.setShape(android.graphics.drawable
                 .GradientDrawable.OVAL);
-            boolean live = guestRunning && slot.equals(activeGuest);
             lampBg.setColor(live
                 ? (guestGreen ? 0xFF2E7D32 : 0xFFF9A825)
                 : 0xFFD32F2F);
             lamp.setBackground(lampBg);
             LinearLayout.LayoutParams lampLp =
-                new LinearLayout.LayoutParams(
-                    (int)(10*den),(int)(10*den));
-            lampLp.rightMargin = (int)(12*den);
+                new LinearLayout.LayoutParams(dp(8), dp(8));
+            lampLp.leftMargin = dp(8);
+            lampLp.rightMargin = dp(4);
             row.addView(lamp, lampLp);
-            TextView play = new TextView(this);
-            play.setText("\u25b6");
-            play.setTextSize(16);
-            play.setTextColor(0xFF0B3D2E);
-            play.setGravity(android.view.Gravity.CENTER);
+            // Filled icon button: 40dp primary container
+            // inside a 48dp target, onPrimary glyph.
+            android.widget.FrameLayout playWrap =
+                new android.widget.FrameLayout(this);
+            View playBgView = new View(this);
+            playBgView.setBackground(m3Shape(M3_PRIMARY, 20));
+            android.widget.FrameLayout.LayoutParams pbLp =
+                new android.widget.FrameLayout.LayoutParams(
+                    dp(40), dp(40));
+            pbLp.gravity = android.view.Gravity.CENTER;
+            playWrap.addView(playBgView, pbLp);
+            M3IconView play = new M3IconView(
+                ICON_PLAY, M3_ON_PRIMARY);
             play.setContentDescription("Start guest " + slot);
-            android.graphics.drawable.GradientDrawable playBg =
-                new android.graphics.drawable.GradientDrawable();
-            playBg.setShape(android.graphics.drawable
-                .GradientDrawable.OVAL);
-            playBg.setColor(0xFFFFFFFF);
-            play.setBackground(playBg);
-            row.addView(play, new LinearLayout.LayoutParams(
-                (int)(44*den),(int)(44*den)));
-            TextView menu = new TextView(this);
-            menu.setText("\u2699");
-            menu.setTextSize(20);
-            menu.setTextColor(0xFFB9BDC7);
-            menu.setGravity(android.view.Gravity.CENTER);
-            menu.setContentDescription("Guest settings " + slot);
-            row.addView(menu, new LinearLayout.LayoutParams(
-                (int)(36*den),(int)(44*den)));
+            play.setBackground(m3Ripple(0x00000000, 24,
+                (M3_ON_PRIMARY & 0x00FFFFFF) | 0x1F000000));
+            playWrap.addView(play,
+                new android.widget.FrameLayout.LayoutParams(
+                    dp(48), dp(48)));
+            row.addView(playWrap, new LinearLayout.LayoutParams(
+                dp(48), dp(48)));
+            M3IconView menu = m3IconButton(ICON_SETTINGS,
+                M3_ON_SURFACE_VARIANT,
+                "Guest settings " + slot);
+            row.addView(menu);
             View.OnClickListener start = new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (guestRunning && !slot.equals(activeGuest)) {
@@ -1044,7 +1298,7 @@ public class MainActivity extends Activity {
             menu.setOnClickListener(openSettings);
             LinearLayout.LayoutParams rowLp =
                 new LinearLayout.LayoutParams(-1,-2);
-            rowLp.bottomMargin = (int)(12*den);
+            rowLp.bottomMargin = dp(8);
             homeList.addView(row, rowLp);
         }
     }
@@ -1058,14 +1312,12 @@ public class MainActivity extends Activity {
     // guest's own settings page, actions live inside the
     // page grouped, no popup menu over the home list.
     private View settingsShell(LinearLayout body) {
-        float den = getResources().getDisplayMetrics().density;
         android.widget.FrameLayout root =
             new android.widget.FrameLayout(this);
-        root.setBackgroundColor(0xFF16181D);
+        root.setBackgroundColor(M3_SURFACE);
         ScrollView sc = new ScrollView(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding((int)(20*den),(int)(14*den),
-            (int)(20*den),(int)(28*den));
+        body.setPadding(0, 0, 0, dp(24));
         sc.addView(body, new android.widget.FrameLayout
             .LayoutParams(-1,-2));
         root.addView(sc, new android.widget.FrameLayout
@@ -1073,89 +1325,100 @@ public class MainActivity extends Activity {
         root.setVisibility(View.GONE);
         return root;
     }
+    // Small top app bar: 64dp, leading icon button,
+    // titleLarge headline, labelMedium subtitle.
     private void settingsHeader(LinearLayout body, String title,
             String subtitle) {
-        float den = getResources().getDisplayMetrics().density;
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        TextView back = new TextView(this);
-        back.setText("\u2190");
-        back.setTextSize(24);
-        back.setTextColor(0xFFF2F3F7);
-        back.setGravity(android.view.Gravity.CENTER);
-        back.setContentDescription("Back");
+        top.setPadding(dp(4), 0, dp(16), 0);
+        M3IconView back = m3IconButton(ICON_BACK,
+            M3_ON_SURFACE, "Back");
         back.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closeSettings();
             }
         });
-        top.addView(back, new LinearLayout.LayoutParams(
-            (int)(44*den),(int)(44*den)));
+        top.addView(back);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextSize(24);
-        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        t.setTextColor(0xFFF2F3F7);
+        m3Type(t, 22, false, M3_ON_SURFACE);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(t);
         if (subtitle != null) {
             TextView st = new TextView(this);
             st.setText(subtitle);
-            st.setTextSize(13);
-            st.setTextColor(0xFF8E94A3);
+            m3Type(st, 12, true, M3_ON_SURFACE_VARIANT);
+            st.setSingleLine(true);
+            st.setEllipsize(android.text.TextUtils
+                .TruncateAt.END);
             texts.addView(st);
         }
         LinearLayout.LayoutParams lp =
             new LinearLayout.LayoutParams(0,-2,1f);
-        lp.leftMargin = (int)(6*den);
+        lp.leftMargin = dp(4);
         top.addView(texts, lp);
-        body.addView(top, new LinearLayout.LayoutParams(-1,-2));
+        body.addView(top, new LinearLayout.LayoutParams(
+            -1, dp(64)));
     }
+    // Section header: titleSmall in primary, 16dp
+    // leading padding (Android settings shape).
     private void settingsSection(LinearLayout body, String name) {
-        float den = getResources().getDisplayMetrics().density;
         TextView t = new TextView(this);
         t.setText(name);
-        t.setTextSize(12);
-        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        t.setTextColor(0xFF8E94A3);
-        LinearLayout.LayoutParams lp =
-            new LinearLayout.LayoutParams(-2,-2);
-        lp.topMargin = (int)(22*den);
-        lp.bottomMargin = (int)(8*den);
-        body.addView(t, lp);
+        m3Type(t, 14, true, M3_PRIMARY);
+        t.setPadding(dp(16), dp(24), dp(16), dp(8));
+        body.addView(t, new LinearLayout.LayoutParams(-1,-2));
     }
-    private void settingsRow(LinearLayout body, String title,
-            String subtitle, boolean danger,
+    // M3 list item: 24dp leading icon, bodyLarge
+    // headline, bodyMedium supporting text, 16dp
+    // horizontal padding, 56/72dp min height,
+    // state-layer ripple, no card container.
+    private void settingsRow(LinearLayout body, int icon,
+            String title, String subtitle, boolean danger,
             View.OnClickListener click) {
-        float den = getResources().getDisplayMetrics().density;
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding((int)(16*den),(int)(13*den),
-            (int)(16*den),(int)(13*den));
-        android.graphics.drawable.GradientDrawable bg =
-            new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFF22252D);
-        bg.setCornerRadius(14*den);
-        row.setBackground(bg);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(subtitle == null ? 56 : 72));
+        row.setPadding(dp(16), dp(8), dp(16), dp(8));
+        if (click != null) {
+            row.setBackground(m3Ripple(0x00000000, 0,
+                (M3_ON_SURFACE & 0x00FFFFFF) | 0x14000000));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(click);
+        }
+        M3IconView iv = new M3IconView(icon,
+            danger ? M3_ERROR : M3_ON_SURFACE_VARIANT);
+        iv.setClickable(false);
+        iv.setFocusable(false);
+        row.addView(iv, new LinearLayout.LayoutParams(
+            dp(24), dp(24)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextSize(16);
-        t.setTextColor(danger ? 0xFFFF8A80 : 0xFFF2F3F7);
-        row.addView(t);
+        m3Type(t, 16, false, danger ? M3_ERROR : M3_ON_SURFACE);
+        texts.addView(t);
         if (subtitle != null) {
             TextView st = new TextView(this);
             st.setText(subtitle);
-            st.setTextSize(12);
-            st.setTextColor(0xFF8E94A3);
-            row.addView(st);
+            m3Type(st, 14, false, M3_ON_SURFACE_VARIANT);
+            LinearLayout.LayoutParams stLp =
+                new LinearLayout.LayoutParams(-2,-2);
+            stLp.topMargin = dp(2);
+            texts.addView(st, stLp);
         }
-        if (click != null) row.setOnClickListener(click);
         LinearLayout.LayoutParams lp =
-            new LinearLayout.LayoutParams(-1,-2);
-        lp.bottomMargin = (int)(8*den);
-        body.addView(row, lp);
+            new LinearLayout.LayoutParams(0,-2,1f);
+        lp.leftMargin = dp(16);
+        row.addView(texts, lp);
+        body.addView(row, new LinearLayout.LayoutParams(-1,-2));
     }
     private void closeSettings() {
         if (guestSettingsView != null)
@@ -1220,24 +1483,24 @@ public class MainActivity extends Activity {
         settingsHeader(guestSettingsBody,
             model + " \u00b7 Android " + rel,
             "Guest settings \u00b7 " + slot);
-        settingsSection(guestSettingsBody, "GUEST");
-        settingsRow(guestSettingsBody, "Android " + rel,
+        settingsSection(guestSettingsBody, "Guest");
+        settingsRow(guestSettingsBody, ICON_PHONE, "Android " + rel,
             "API " + sdk + " \u00b7 480\u00d7800 \u00b7 imported",
             false, null);
         boolean live = guestRunning && slot.equals(activeGuest);
-        settingsRow(guestSettingsBody,
+        settingsRow(guestSettingsBody, ICON_INFO,
             live ? "Running" : "Stopped",
             live ? (guestGreen ? "Desktop reached" : "Starting")
                  : "Not running", false, null);
-        settingsSection(guestSettingsBody, "ACTIONS");
-        settingsRow(guestSettingsBody, "Start",
+        settingsSection(guestSettingsBody, "Actions");
+        settingsRow(guestSettingsBody, ICON_PLAY, "Start",
             "Boot this guest", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     startGuestSlot(slot);
                 }
             });
-        settingsRow(guestSettingsBody, "Stop",
+        settingsRow(guestSettingsBody, ICON_STOP, "Stop",
             "Stop the running guest", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -1245,7 +1508,7 @@ public class MainActivity extends Activity {
                     closeSettings();
                 }
             });
-        settingsRow(guestSettingsBody, "Import firmware",
+        settingsRow(guestSettingsBody, ICON_DOWNLOAD, "Import firmware",
             "Replace this guest tree (" + slot + ")", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -1263,25 +1526,25 @@ public class MainActivity extends Activity {
                     startActivityForResult(i, REQ_IMPORT);
                 }
             });
-        settingsSection(guestSettingsBody, "LOGS");
-        settingsRow(guestSettingsBody, "Logs",
+        settingsSection(guestSettingsBody, "Logs");
+        settingsRow(guestSettingsBody, ICON_LIST, "Logs",
             "View host log", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { showLogs(); }
             });
-        settingsRow(guestSettingsBody, "Log file",
+        settingsRow(guestSettingsBody, ICON_DOWNLOAD, "Log file",
             "Save log to Download", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     downloadLog();
                 }
             });
-        settingsRow(guestSettingsBody, "Copy log", null, false,
+        settingsRow(guestSettingsBody, ICON_COPY, "Copy log", null, false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { copyLog(); }
             });
-        settingsSection(guestSettingsBody, "DATA");
-        settingsRow(guestSettingsBody, "Clear data",
+        settingsSection(guestSettingsBody, "Data");
+        settingsRow(guestSettingsBody, ICON_DELETE, "Clear data",
             "Erase guest settings and installed apps", true,
             new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -1303,25 +1566,25 @@ public class MainActivity extends Activity {
         globalSettingsBody.removeAllViews();
         settingsHeader(globalSettingsBody, "Settings",
             "PaxDroid " + versionName());
-        settingsSection(globalSettingsBody, "LOGS");
-        settingsRow(globalSettingsBody, "Logs",
+        settingsSection(globalSettingsBody, "Logs");
+        settingsRow(globalSettingsBody, ICON_LIST, "Logs",
             "View host log", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { showLogs(); }
             });
-        settingsRow(globalSettingsBody, "Log file",
+        settingsRow(globalSettingsBody, ICON_DOWNLOAD, "Log file",
             "Save log to Download", false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     downloadLog();
                 }
             });
-        settingsRow(globalSettingsBody, "Copy log", null, false,
+        settingsRow(globalSettingsBody, ICON_COPY, "Copy log", null, false,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { copyLog(); }
             });
-        settingsSection(globalSettingsBody, "ABOUT");
-        settingsRow(globalSettingsBody, "PaxDroid",
+        settingsSection(globalSettingsBody, "About");
+        settingsRow(globalSettingsBody, ICON_INFO, "PaxDroid",
             versionName(), false, null);
         globalSettingsView.setVisibility(View.VISIBLE);
         globalSettingsView.bringToFront();
@@ -1472,83 +1735,74 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Home redesign 0.7.33 (user 2026-12-18: AE-shape
-        // home ugly; Pax picks direction, second guest
-        // supported): modern dark, horizontal guest list
-        // rows (version badge, name+spec, lamp, play,
-        // overflow), one row per imported guest tree
-        // (guest/, guest2/, ...), scrollable, teal round
-        // FAB, bottom nav only on guest screen.
+        // Home UI 0.7.35: Material Design 3 per
+        // m3.material.io (user 2026-12-18: follow the
+        // Google Android design spec). Small top app
+        // bar 64dp (titleLarge + trailing settings icon
+        // button), Guests section label, filled guest
+        // cards, medium FAB 56dp primaryContainer.
         android.widget.FrameLayout homeRoot =
             new android.widget.FrameLayout(this);
-        homeRoot.setBackgroundColor(0xFF16181D);
+        homeRoot.setBackgroundColor(M3_SURFACE);
         LinearLayout home = new LinearLayout(this);
         home.setOrientation(LinearLayout.VERTICAL);
-        home.setPadding((int)(20*den),(int)(14*den),
-            (int)(20*den),(int)(20*den));
-        LinearLayout iconRow = new LinearLayout(this);
-        iconRow.setOrientation(LinearLayout.HORIZONTAL);
-        iconRow.setGravity(android.view.Gravity.END
-            | android.view.Gravity.CENTER_VERTICAL);
-        String[] iconGlyphs = {"\u2699"};
-        String[] iconNames = {"Settings"};
-        final TextView[] iconViews = new TextView[1];
-        for (int i = 0; i < 1; i++) {
-            TextView iv = new TextView(this);
-            iv.setText(iconGlyphs[i]);
-            iv.setTextSize(21);
-            iv.setTextColor(0xFFB9BDC7);
-            iv.setGravity(android.view.Gravity.CENTER);
-            iv.setContentDescription(iconNames[i]);
-            iconViews[i] = iv;
-            iconRow.addView(iv, new LinearLayout.LayoutParams(
-                (int)(44*den), (int)(44*den)));
-        }
-        home.addView(iconRow, new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout appBar = new LinearLayout(this);
+        appBar.setOrientation(LinearLayout.HORIZONTAL);
+        appBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        appBar.setPadding(dp(16), 0, dp(4), 0);
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(34);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextColor(0xFFF2F3F7);
-        home.addView(title, new LinearLayout.LayoutParams(-2,-2));
+        m3Type(title, 22, false, M3_ON_SURFACE);
+        appBar.addView(title, new LinearLayout.LayoutParams(
+            0, -2, 1f));
+        final M3IconView settingsBtn = m3IconButton(
+            ICON_SETTINGS, M3_ON_SURFACE_VARIANT, "Settings");
+        appBar.addView(settingsBtn);
+        home.addView(appBar, new LinearLayout.LayoutParams(
+            -1, dp(64)));
         TextView subtitle = new TextView(this);
         subtitle.setText("Guests");
-        subtitle.setTextSize(14);
-        subtitle.setTextColor(0xFF8E94A3);
-        LinearLayout.LayoutParams subLp =
-            new LinearLayout.LayoutParams(-2,-2);
-        subLp.topMargin = (int)(2*den);
-        subLp.bottomMargin = (int)(18*den);
-        home.addView(subtitle, subLp);
+        m3Type(subtitle, 14, true, M3_PRIMARY);
+        subtitle.setPadding(dp(16), dp(8), dp(16), dp(8));
+        home.addView(subtitle,
+            new LinearLayout.LayoutParams(-1,-2));
         ScrollView homeScroll = new ScrollView(this);
         homeList = new LinearLayout(this);
         homeList.setOrientation(LinearLayout.VERTICAL);
+        homeList.setPadding(dp(16), 0, dp(16), dp(88));
         homeScroll.addView(homeList,
             new android.widget.FrameLayout.LayoutParams(-1,-2));
         home.addView(homeScroll,
             new LinearLayout.LayoutParams(-1, 0, 1f));
         homeRoot.addView(home, new android.widget.FrameLayout
             .LayoutParams(-1,-1));
-        TextView fab = new TextView(this);
-        fab.setText("+");
-        fab.setTextSize(30);
-        fab.setTextColor(0xFFFFFFFF);
-        fab.setGravity(android.view.Gravity.CENTER);
+        // Medium FAB: 56dp, large shape (16dp),
+        // primaryContainer/onPrimaryContainer, 16dp
+        // margins, level-3 elevation.
+        android.widget.FrameLayout fab =
+            new android.widget.FrameLayout(this);
+        fab.setBackground(m3Ripple(M3_PRIMARY_CONTAINER, 16,
+            (M3_ON_PRIMARY_CONTAINER & 0x00FFFFFF)
+                | 0x1F000000));
+        fab.setElevation(dp(6));
+        fab.setClickable(true);
+        fab.setFocusable(true);
         fab.setContentDescription("Import firmware");
-        android.graphics.drawable.GradientDrawable fabBg =
-            new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable
-                    .Orientation.TL_BR,
-                new int[]{0xFF12B5A5, 0xFF1DB954});
-        fabBg.setShape(
-            android.graphics.drawable.GradientDrawable.OVAL);
-        fab.setBackground(fabBg);
+        M3IconView fabIcon = new M3IconView(
+            ICON_ADD, M3_ON_PRIMARY_CONTAINER);
+        fabIcon.setClickable(false);
+        fabIcon.setFocusable(false);
+        android.widget.FrameLayout.LayoutParams fabIconLp =
+            new android.widget.FrameLayout.LayoutParams(
+                dp(24), dp(24));
+        fabIconLp.gravity = android.view.Gravity.CENTER;
+        fab.addView(fabIcon, fabIconLp);
         android.widget.FrameLayout.LayoutParams fabLp =
             new android.widget.FrameLayout.LayoutParams(
-                (int)(60*den),(int)(60*den));
+                dp(56), dp(56));
         fabLp.gravity = android.view.Gravity.BOTTOM
             | android.view.Gravity.END;
-        fabLp.setMargins(0,0,(int)(20*den),(int)(22*den));
+        fabLp.setMargins(0,0,dp(16),dp(16));
         homeRoot.addView(fab, fabLp);
         homeView = homeRoot;
         frame.addView(homeRoot, new android.widget.FrameLayout
@@ -1572,7 +1826,7 @@ public class MainActivity extends Activity {
                 startActivityForResult(i, REQ_IMPORT);
             }
         });
-        iconViews[0].setOnClickListener(new View.OnClickListener() {
+        settingsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 openGlobalSettings();
             }
