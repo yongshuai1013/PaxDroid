@@ -391,8 +391,14 @@ int main(int argc, char **argv) {
         } else if (sig == SIGTRAP) {
             // exec trap: suppress, keep tracing.
             ptrace(PTRACE_SYSCALL, pid, 0, 0);
+        } else if (sig == SIGSYS) {
+            // Host seccomp trap for a syscall we answer at exit
+            // (e.g. setuid): suppress, never deliver to guest.
+            vcred_on_sigsys(pid);
+            printf("SUP signal %d suppressed\n", sig);
+            fflush(stdout);
+            ptrace(PTRACE_SYSCALL, pid, 0, 0);
         } else {
-            if (sig == SIGSYS) vcred_on_sigsys(pid);
             printf("SUP signal %d delivered\n", sig);
             fflush(stdout);
             ptrace(PTRACE_SYSCALL, pid, 0,
