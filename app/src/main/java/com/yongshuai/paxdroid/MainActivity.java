@@ -847,6 +847,11 @@ public class MainActivity extends Activity {
     private View navBarView;
     private View hairlineView;
     private TextView homeMenuBtn;
+    private View guestSettingsView;
+    private View globalSettingsView;
+    private LinearLayout guestSettingsBody;
+    private LinearLayout globalSettingsBody;
+    private String settingsSlot = "guest";
     private volatile String activeGuest = "guest";
     private volatile String importGuest = "guest";
 
@@ -1006,11 +1011,11 @@ public class MainActivity extends Activity {
             row.addView(play, new LinearLayout.LayoutParams(
                 (int)(44*den),(int)(44*den)));
             TextView menu = new TextView(this);
-            menu.setText("\u22ee");
+            menu.setText("\u2699");
             menu.setTextSize(20);
             menu.setTextColor(0xFFB9BDC7);
             menu.setGravity(android.view.Gravity.CENTER);
-            menu.setContentDescription("Guest menu " + slot);
+            menu.setContentDescription("Guest settings " + slot);
             row.addView(menu, new LinearLayout.LayoutParams(
                 (int)(36*den),(int)(44*den)));
             View.OnClickListener start = new View.OnClickListener() {
@@ -1028,20 +1033,298 @@ public class MainActivity extends Activity {
                     }).start();
                 }
             };
-            row.setOnClickListener(start);
             play.setOnClickListener(start);
-            menu.setOnClickListener(new View.OnClickListener() {
+            View.OnClickListener openSettings =
+                new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    if (!guestRunning) activeGuest = slot;
-                    if (homeMenuBtn != null)
-                        homeMenuBtn.performClick();
+                    openGuestSettings(slot);
                 }
-            });
+            };
+            row.setOnClickListener(openSettings);
+            menu.setOnClickListener(openSettings);
             LinearLayout.LayoutParams rowLp =
                 new LinearLayout.LayoutParams(-1,-2);
             rowLp.bottomMargin = (int)(12*den);
             homeList.addView(row, rowLp);
         }
+    }
+
+
+    // --- Settings pages (0.7.34) ---
+    // Shape checked against guest-list emulator apps on
+    // GitHub (NestBox machine cards + separate Settings
+    // screen; AEmulator-Plus per-VM settings): home keeps
+    // one global settings entry, each guest row opens that
+    // guest's own settings page, actions live inside the
+    // page grouped, no popup menu over the home list.
+    private View settingsShell(LinearLayout body) {
+        float den = getResources().getDisplayMetrics().density;
+        android.widget.FrameLayout root =
+            new android.widget.FrameLayout(this);
+        root.setBackgroundColor(0xFF16181D);
+        ScrollView sc = new ScrollView(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding((int)(20*den),(int)(14*den),
+            (int)(20*den),(int)(28*den));
+        sc.addView(body, new android.widget.FrameLayout
+            .LayoutParams(-1,-2));
+        root.addView(sc, new android.widget.FrameLayout
+            .LayoutParams(-1,-1));
+        root.setVisibility(View.GONE);
+        return root;
+    }
+    private void settingsHeader(LinearLayout body, String title,
+            String subtitle) {
+        float den = getResources().getDisplayMetrics().density;
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView back = new TextView(this);
+        back.setText("\u2190");
+        back.setTextSize(24);
+        back.setTextColor(0xFFF2F3F7);
+        back.setGravity(android.view.Gravity.CENTER);
+        back.setContentDescription("Back");
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closeSettings();
+            }
+        });
+        top.addView(back, new LinearLayout.LayoutParams(
+            (int)(44*den),(int)(44*den)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(24);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(0xFFF2F3F7);
+        texts.addView(t);
+        if (subtitle != null) {
+            TextView st = new TextView(this);
+            st.setText(subtitle);
+            st.setTextSize(13);
+            st.setTextColor(0xFF8E94A3);
+            texts.addView(st);
+        }
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(0,-2,1f);
+        lp.leftMargin = (int)(6*den);
+        top.addView(texts, lp);
+        body.addView(top, new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void settingsSection(LinearLayout body, String name) {
+        float den = getResources().getDisplayMetrics().density;
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextSize(12);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(0xFF8E94A3);
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(-2,-2);
+        lp.topMargin = (int)(22*den);
+        lp.bottomMargin = (int)(8*den);
+        body.addView(t, lp);
+    }
+    private void settingsRow(LinearLayout body, String title,
+            String subtitle, boolean danger,
+            View.OnClickListener click) {
+        float den = getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding((int)(16*den),(int)(13*den),
+            (int)(16*den),(int)(13*den));
+        android.graphics.drawable.GradientDrawable bg =
+            new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFF22252D);
+        bg.setCornerRadius(14*den);
+        row.setBackground(bg);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(16);
+        t.setTextColor(danger ? 0xFFFF8A80 : 0xFFF2F3F7);
+        row.addView(t);
+        if (subtitle != null) {
+            TextView st = new TextView(this);
+            st.setText(subtitle);
+            st.setTextSize(12);
+            st.setTextColor(0xFF8E94A3);
+            row.addView(st);
+        }
+        if (click != null) row.setOnClickListener(click);
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin = (int)(8*den);
+        body.addView(row, lp);
+    }
+    private void closeSettings() {
+        if (guestSettingsView != null)
+            guestSettingsView.setVisibility(View.GONE);
+        if (globalSettingsView != null)
+            globalSettingsView.setVisibility(View.GONE);
+        if (homeView != null)
+            homeView.setVisibility(View.VISIBLE);
+        rebuildHomeList();
+    }
+    @Override public void onBackPressed() {
+        if ((guestSettingsView != null
+                && guestSettingsView.getVisibility() == View.VISIBLE)
+            || (globalSettingsView != null
+                && globalSettingsView.getVisibility()
+                    == View.VISIBLE)) {
+            closeSettings();
+            return;
+        }
+        super.onBackPressed();
+    }
+    private void startGuestSlot(final String slot) {
+        if (guestRunning && !slot.equals(activeGuest)) {
+            Toast.makeText(this, "Stop the running guest first",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+        activeGuest = slot;
+        if (guestSettingsView != null)
+            guestSettingsView.setVisibility(View.GONE);
+        enterGuestScreen();
+        if (!guestRunning) new Thread(new Runnable() {
+            @Override public void run() { startStage2(); }
+        }).start();
+    }
+    private void copyLog() {
+        ClipboardManager cm = (ClipboardManager)
+            getSystemService(Context.CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText(
+            "paxdroid", log.toString()));
+        Toast.makeText(this, "copied", Toast.LENGTH_SHORT).show();
+    }
+    private void showLogs() {
+        if (guestSettingsView != null)
+            guestSettingsView.setVisibility(View.GONE);
+        if (globalSettingsView != null)
+            globalSettingsView.setVisibility(View.GONE);
+        if (homeView != null) homeView.setVisibility(View.GONE);
+        logScroll.setVisibility(View.VISIBLE);
+        fbView.setVisibility(View.GONE);
+        scheduleLogRender();
+    }
+    private void openGuestSettings(final String slot) {
+        settingsSlot = slot;
+        String rel = guestProp(slot, "ro.build.version.release");
+        String sdk = guestProp(slot, "ro.build.version.sdk");
+        String model = guestProp(slot, "ro.product.model");
+        if (rel == null) rel = "2.3";
+        if (sdk == null) sdk = "10";
+        if (model == null) model = "Nexus S";
+        guestSettingsBody.removeAllViews();
+        settingsHeader(guestSettingsBody,
+            model + " \u00b7 Android " + rel,
+            "Guest settings \u00b7 " + slot);
+        settingsSection(guestSettingsBody, "GUEST");
+        settingsRow(guestSettingsBody, "Android " + rel,
+            "API " + sdk + " \u00b7 480\u00d7800 \u00b7 imported",
+            false, null);
+        boolean live = guestRunning && slot.equals(activeGuest);
+        settingsRow(guestSettingsBody,
+            live ? "Running" : "Stopped",
+            live ? (guestGreen ? "Desktop reached" : "Starting")
+                 : "Not running", false, null);
+        settingsSection(guestSettingsBody, "ACTIONS");
+        settingsRow(guestSettingsBody, "Start",
+            "Boot this guest", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    startGuestSlot(slot);
+                }
+            });
+        settingsRow(guestSettingsBody, "Stop",
+            "Stop the running guest", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    stopGuest();
+                    closeSettings();
+                }
+            });
+        settingsRow(guestSettingsBody, "Import firmware",
+            "Replace this guest tree (" + slot + ")", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (guestRunning) {
+                        Toast.makeText(MainActivity.this,
+                            "Stop the running guest first",
+                            Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    importGuest = slot;
+                    Intent i = new Intent(
+                        Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    startActivityForResult(i, REQ_IMPORT);
+                }
+            });
+        settingsSection(guestSettingsBody, "LOGS");
+        settingsRow(guestSettingsBody, "Logs",
+            "View host log", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { showLogs(); }
+            });
+        settingsRow(guestSettingsBody, "Log file",
+            "Save log to Download", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    downloadLog();
+                }
+            });
+        settingsRow(guestSettingsBody, "Copy log", null, false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { copyLog(); }
+            });
+        settingsSection(guestSettingsBody, "DATA");
+        settingsRow(guestSettingsBody, "Clear data",
+            "Erase guest settings and installed apps", true,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (guestRunning
+                            && !slot.equals(activeGuest)) {
+                        Toast.makeText(MainActivity.this,
+                            "Stop the running guest first",
+                            Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!guestRunning) activeGuest = slot;
+                    confirmClearData();
+                }
+            });
+        guestSettingsView.setVisibility(View.VISIBLE);
+        guestSettingsView.bringToFront();
+    }
+    private void openGlobalSettings() {
+        globalSettingsBody.removeAllViews();
+        settingsHeader(globalSettingsBody, "Settings",
+            "PaxDroid " + versionName());
+        settingsSection(globalSettingsBody, "LOGS");
+        settingsRow(globalSettingsBody, "Logs",
+            "View host log", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { showLogs(); }
+            });
+        settingsRow(globalSettingsBody, "Log file",
+            "Save log to Download", false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    downloadLog();
+                }
+            });
+        settingsRow(globalSettingsBody, "Copy log", null, false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { copyLog(); }
+            });
+        settingsSection(globalSettingsBody, "ABOUT");
+        settingsRow(globalSettingsBody, "PaxDroid",
+            versionName(), false, null);
+        globalSettingsView.setVisibility(View.VISIBLE);
+        globalSettingsView.bringToFront();
     }
 
     @Override
@@ -1207,10 +1490,10 @@ public class MainActivity extends Activity {
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
         iconRow.setGravity(android.view.Gravity.END
             | android.view.Gravity.CENTER_VERTICAL);
-        String[] iconGlyphs = {"\u2630", "\u24d8", "\u2699"};
-        String[] iconNames = {"Logs", "About", "Settings"};
-        final TextView[] iconViews = new TextView[3];
-        for (int i = 0; i < 3; i++) {
+        String[] iconGlyphs = {"\u2699"};
+        String[] iconNames = {"Settings"};
+        final TextView[] iconViews = new TextView[1];
+        for (int i = 0; i < 1; i++) {
             TextView iv = new TextView(this);
             iv.setText(iconGlyphs[i]);
             iv.setTextSize(21);
@@ -1270,6 +1553,14 @@ public class MainActivity extends Activity {
         homeView = homeRoot;
         frame.addView(homeRoot, new android.widget.FrameLayout
             .LayoutParams(-1,-1));
+        guestSettingsBody = new LinearLayout(this);
+        guestSettingsView = settingsShell(guestSettingsBody);
+        frame.addView(guestSettingsView,
+            new android.widget.FrameLayout.LayoutParams(-1,-1));
+        globalSettingsBody = new LinearLayout(this);
+        globalSettingsView = settingsShell(globalSettingsBody);
+        frame.addView(globalSettingsView,
+            new android.widget.FrameLayout.LayoutParams(-1,-1));
         homeMenuBtn = menuBtn;
         rebuildHomeList();
         fab.setOnClickListener(new View.OnClickListener() {
@@ -1283,22 +1574,7 @@ public class MainActivity extends Activity {
         });
         iconViews[0].setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                homeView.setVisibility(View.GONE);
-                logScroll.setVisibility(View.VISIBLE);
-                fbView.setVisibility(View.GONE);
-                scheduleLogRender();
-            }
-        });
-        iconViews[1].setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Toast.makeText(MainActivity.this,
-                    "PaxDroid " + versionName(),
-                    Toast.LENGTH_LONG).show();
-            }
-        });
-        iconViews[2].setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                menuBtn.performClick();
+                openGlobalSettings();
             }
         });
         setContentView(root);
@@ -1367,8 +1643,8 @@ public class MainActivity extends Activity {
         File sm = new File(guestRoot(), "system/bin/servicemanager");
         append(sm.exists()
             ? "guest tree present (" + sm.length() + " B servicemanager). "
-              + "Menu (top right) > Start.\n"
-            : "no guest tree yet. Menu > Import firmware, pick the "
+              + "Tap play to start, row for guest settings.\n"
+            : "no guest tree yet. Tap +, pick the "
               + "stock factory zip.\n");
     }
 
