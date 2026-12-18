@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
     private android.net.LocalSocket voldBound;
     private LocalServerSocket voldServer;
 
-    private File guestRoot() { return new File(getFilesDir(), "guest"); }
+    private File guestRoot() { return new File(getFilesDir(), activeGuest); }
     private File binderSock() { return new File(getFilesDir(), "binder.sock"); }
     private File inputSock() { return new File(getFilesDir(), "input.sock"); }
     // Stage 3 input bridge: qemu guest_input.c fakes
@@ -842,6 +842,208 @@ public class MainActivity extends Activity {
                 + " guest running\n");
     }
 
+    // --- Home guest list (0.7.33) ---
+    private LinearLayout homeList;
+    private View navBarView;
+    private View hairlineView;
+    private TextView homeMenuBtn;
+    private volatile String activeGuest = "guest";
+    private volatile String importGuest = "guest";
+
+    private java.util.List<String> guestSlots() {
+        java.util.List<String> out =
+            new java.util.ArrayList<String>();
+        String[] names = getFilesDir().list();
+        java.util.List<String> found =
+            new java.util.ArrayList<String>();
+        if (names != null) for (String n : names) {
+            if (n.equals("guest") || n.matches("guest[0-9]+"))
+                if (new File(new File(getFilesDir(), n),
+                        "system/bin/servicemanager").exists())
+                    found.add(n);
+        }
+        java.util.Collections.sort(found,
+            new java.util.Comparator<String>() {
+            @Override public int compare(String a, String b) {
+                return guestSlotNum(a) - guestSlotNum(b);
+            }
+        });
+        out.addAll(found);
+        return out;
+    }
+    private int guestSlotNum(String s) {
+        if (s.equals("guest")) return 1;
+        try { return Integer.parseInt(s.substring(5)); }
+        catch (Exception e) { return 99; }
+    }
+    private String firstEmptyGuestSlot() {
+        java.util.List<String> have = guestSlots();
+        if (!have.contains("guest")) return "guest";
+        for (int i = 2; ; i++)
+            if (!have.contains("guest" + i)) return "guest" + i;
+    }
+    private String guestProp(String slot, String key) {
+        File f = new File(new File(getFilesDir(), slot),
+            "system/build.prop");
+        if (!f.exists()) return null;
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.FileReader(f));
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith(key + "=")) {
+                    br.close();
+                    return line.substring(key.length() + 1).trim();
+                }
+            }
+            br.close();
+        } catch (Exception ignored) {}
+        return null;
+    }
+    private void enterGuestScreen() {
+        if (homeView != null) homeView.setVisibility(View.GONE);
+        if (navBarView != null)
+            navBarView.setVisibility(View.VISIBLE);
+        if (hairlineView != null)
+            hairlineView.setVisibility(View.VISIBLE);
+    }
+    private void rebuildHomeList() {
+        if (homeList == null) return;
+        final float den = getResources().getDisplayMetrics().density;
+        homeList.removeAllViews();
+        java.util.List<String> slots = guestSlots();
+        if (slots.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No guest yet\n"
+                + "Tap + to import the stock factory zip");
+            empty.setTextSize(15);
+            empty.setTextColor(0xFF8E94A3);
+            empty.setGravity(android.view.Gravity.CENTER);
+            empty.setPadding(0, (int)(36*den), 0, (int)(36*den));
+            homeList.addView(empty,
+                new LinearLayout.LayoutParams(-1,-2));
+            return;
+        }
+        for (final String slot : slots) {
+            String rel = guestProp(slot, "ro.build.version.release");
+            String sdk = guestProp(slot, "ro.build.version.sdk");
+            String model = guestProp(slot, "ro.product.model");
+            if (rel == null) rel = "2.3";
+            if (sdk == null) sdk = "10";
+            if (model == null) model = "Nexus S";
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding((int)(14*den),(int)(14*den),
+                (int)(10*den),(int)(14*den));
+            android.graphics.drawable.GradientDrawable rowBg =
+                new android.graphics.drawable.GradientDrawable();
+            rowBg.setColor(0xFF22252D);
+            rowBg.setCornerRadius(18*den);
+            row.setBackground(rowBg);
+            TextView badge = new TextView(this);
+            badge.setText(rel.length() > 3 ? rel.substring(0, 3) : rel);
+            badge.setTextSize(19);
+            badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setGravity(android.view.Gravity.CENTER);
+            android.graphics.drawable.GradientDrawable badgeBg =
+                new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable
+                        .Orientation.TL_BR,
+                    new int[]{0xFF12B5A5, 0xFF1DB954});
+            badgeBg.setCornerRadius(14*den);
+            badge.setBackground(badgeBg);
+            row.addView(badge, new LinearLayout.LayoutParams(
+                (int)(58*den),(int)(58*den)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(model + " \u00b7 Android " + rel
+                + (slot.equals("guest") ? ""
+                   : " (" + slot + ")"));
+            name.setTextSize(16);
+            name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            name.setTextColor(0xFFF2F3F7);
+            texts.addView(name);
+            TextView spec = new TextView(this);
+            spec.setText("480\u00d7800 \u00b7 API " + sdk
+                + " \u00b7 imported");
+            spec.setTextSize(12);
+            spec.setTextColor(0xFF8E94A3);
+            texts.addView(spec);
+            LinearLayout.LayoutParams textsLp =
+                new LinearLayout.LayoutParams(0,-2,1f);
+            textsLp.leftMargin = (int)(14*den);
+            row.addView(texts, textsLp);
+            View lamp = new View(this);
+            android.graphics.drawable.GradientDrawable lampBg =
+                new android.graphics.drawable.GradientDrawable();
+            lampBg.setShape(android.graphics.drawable
+                .GradientDrawable.OVAL);
+            boolean live = guestRunning && slot.equals(activeGuest);
+            lampBg.setColor(live
+                ? (guestGreen ? 0xFF2E7D32 : 0xFFF9A825)
+                : 0xFFD32F2F);
+            lamp.setBackground(lampBg);
+            LinearLayout.LayoutParams lampLp =
+                new LinearLayout.LayoutParams(
+                    (int)(10*den),(int)(10*den));
+            lampLp.rightMargin = (int)(12*den);
+            row.addView(lamp, lampLp);
+            TextView play = new TextView(this);
+            play.setText("\u25b6");
+            play.setTextSize(16);
+            play.setTextColor(0xFF0B3D2E);
+            play.setGravity(android.view.Gravity.CENTER);
+            play.setContentDescription("Start guest " + slot);
+            android.graphics.drawable.GradientDrawable playBg =
+                new android.graphics.drawable.GradientDrawable();
+            playBg.setShape(android.graphics.drawable
+                .GradientDrawable.OVAL);
+            playBg.setColor(0xFFFFFFFF);
+            play.setBackground(playBg);
+            row.addView(play, new LinearLayout.LayoutParams(
+                (int)(44*den),(int)(44*den)));
+            TextView menu = new TextView(this);
+            menu.setText("\u22ee");
+            menu.setTextSize(20);
+            menu.setTextColor(0xFFB9BDC7);
+            menu.setGravity(android.view.Gravity.CENTER);
+            menu.setContentDescription("Guest menu " + slot);
+            row.addView(menu, new LinearLayout.LayoutParams(
+                (int)(36*den),(int)(44*den)));
+            View.OnClickListener start = new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (guestRunning && !slot.equals(activeGuest)) {
+                        Toast.makeText(MainActivity.this,
+                            "Stop the running guest first",
+                            Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    activeGuest = slot;
+                    enterGuestScreen();
+                    if (!guestRunning) new Thread(new Runnable() {
+                        @Override public void run() { startStage2(); }
+                    }).start();
+                }
+            };
+            row.setOnClickListener(start);
+            play.setOnClickListener(start);
+            menu.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (!guestRunning) activeGuest = slot;
+                    if (homeMenuBtn != null)
+                        homeMenuBtn.performClick();
+                }
+            });
+            LinearLayout.LayoutParams rowLp =
+                new LinearLayout.LayoutParams(-1,-2);
+            rowLp.bottomMargin = (int)(12*den);
+            homeList.addView(row, rowLp);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -930,6 +1132,8 @@ public class MainActivity extends Activity {
         frame.addView(menuBtn, menuLp);
         View hairline = new View(this);
         hairline.setBackgroundColor(0xFF2A2A2E);
+        hairlineView = hairline;
+        hairline.setVisibility(View.GONE);
         root.addView(hairline, new LinearLayout.LayoutParams(
             -1, Math.max(1, (int) den)));
         LinearLayout navBar = new LinearLayout(this);
@@ -953,6 +1157,8 @@ public class MainActivity extends Activity {
             navBar.addView(kb, new LinearLayout.LayoutParams(
                 0, (int) (56 * den), 1f));
         }
+        navBarView = navBar;
+        navBar.setVisibility(View.GONE);
         root.addView(navBar);
         fbView.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v,
@@ -983,19 +1189,20 @@ public class MainActivity extends Activity {
             }
         });
 
-        // AE theme shape (user screenshot 2026-12-14): dark
-        // home, icon row top-right, large title, coloured
-        // guest card (version/API/play circle/overflow),
-        // name+spec below card, floating + button bottom
-        // right. Layout/colours only; no AE brand, assets
-        // or fonts. Icons are text glyphs drawn by system.
+        // Home redesign 0.7.33 (user 2026-12-18: AE-shape
+        // home ugly; Pax picks direction, second guest
+        // supported): modern dark, horizontal guest list
+        // rows (version badge, name+spec, lamp, play,
+        // overflow), one row per imported guest tree
+        // (guest/, guest2/, ...), scrollable, teal round
+        // FAB, bottom nav only on guest screen.
         android.widget.FrameLayout homeRoot =
             new android.widget.FrameLayout(this);
-        homeRoot.setBackgroundColor(0xFF0A0A0C);
+        homeRoot.setBackgroundColor(0xFF16181D);
         LinearLayout home = new LinearLayout(this);
         home.setOrientation(LinearLayout.VERTICAL);
-        home.setPadding((int)(22*den),(int)(18*den),
-            (int)(22*den),(int)(20*den));
+        home.setPadding((int)(20*den),(int)(14*den),
+            (int)(20*den),(int)(20*den));
         LinearLayout iconRow = new LinearLayout(this);
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
         iconRow.setGravity(android.view.Gravity.END
@@ -1006,173 +1213,68 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) {
             TextView iv = new TextView(this);
             iv.setText(iconGlyphs[i]);
-            iv.setTextSize(24);
-            iv.setTextColor(0xFFD8D8DE);
+            iv.setTextSize(21);
+            iv.setTextColor(0xFFB9BDC7);
             iv.setGravity(android.view.Gravity.CENTER);
             iv.setContentDescription(iconNames[i]);
             iconViews[i] = iv;
             iconRow.addView(iv, new LinearLayout.LayoutParams(
-                (int)(48*den), (int)(48*den)));
+                (int)(44*den), (int)(44*den)));
         }
         home.addView(iconRow, new LinearLayout.LayoutParams(-1,-2));
         TextView title = new TextView(this);
         title.setText("PaxDroid");
-        title.setTextSize(40);
+        title.setTextSize(34);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextColor(0xFFF2F2F5);
-        LinearLayout.LayoutParams titleLp =
+        title.setTextColor(0xFFF2F3F7);
+        home.addView(title, new LinearLayout.LayoutParams(-2,-2));
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Guests");
+        subtitle.setTextSize(14);
+        subtitle.setTextColor(0xFF8E94A3);
+        LinearLayout.LayoutParams subLp =
             new LinearLayout.LayoutParams(-2,-2);
-        titleLp.topMargin = (int)(10*den);
-        home.addView(title, titleLp);
-        boolean hasTree = new File(guestRoot(),
-            "system/bin/servicemanager").exists();
-        // Coloured guest card, left column like AE home.
-        android.widget.FrameLayout card =
-            new android.widget.FrameLayout(this);
-        android.graphics.drawable.GradientDrawable cardBg =
-            new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable
-                    .Orientation.TL_BR,
-                hasTree ? new int[]{0xFF12B5A5, 0xFF1DB954}
-                        : new int[]{0xFF3A3A40, 0xFF232328});
-        cardBg.setCornerRadius(28*den);
-        card.setBackground(cardBg);
-        TextView cardTag = new TextView(this);
-        cardTag.setText(hasTree ? "STOCK" : "EMPTY");
-        cardTag.setTextSize(14);
-        cardTag.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        cardTag.setTextColor(0xFFFFFFFF);
-        android.widget.FrameLayout.LayoutParams tagLp =
-            new android.widget.FrameLayout.LayoutParams(-2,-2);
-        tagLp.setMargins((int)(18*den),(int)(16*den),0,0);
-        card.addView(cardTag, tagLp);
-        TextView cardMenu = new TextView(this);
-        cardMenu.setText("\u22ee");
-        cardMenu.setTextSize(22);
-        cardMenu.setTextColor(0xFFFFFFFF);
-        cardMenu.setGravity(android.view.Gravity.CENTER);
-        cardMenu.setContentDescription("Guest menu");
-        android.widget.FrameLayout.LayoutParams cmLp =
-            new android.widget.FrameLayout.LayoutParams(
-                (int)(40*den),(int)(40*den));
-        cmLp.gravity = android.view.Gravity.TOP
-            | android.view.Gravity.END;
-        cmLp.setMargins(0,(int)(8*den),(int)(6*den),0);
-        card.addView(cardMenu, cmLp);
-        LinearLayout cardMid = new LinearLayout(this);
-        cardMid.setOrientation(LinearLayout.VERTICAL);
-        cardMid.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        TextView big = new TextView(this);
-        big.setText(hasTree ? "2.3" : "+");
-        big.setTextSize(52);
-        big.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        big.setTextColor(0xFFFFFFFF);
-        big.setGravity(android.view.Gravity.CENTER);
-        cardMid.addView(big);
-        TextView api = new TextView(this);
-        api.setText(hasTree ? "API 10" : "Import firmware");
-        api.setTextSize(14);
-        api.setTextColor(0xE6FFFFFF);
-        api.setGravity(android.view.Gravity.CENTER);
-        cardMid.addView(api);
-        android.widget.FrameLayout.LayoutParams midLp =
-            new android.widget.FrameLayout.LayoutParams(-1,-2);
-        midLp.gravity = android.view.Gravity.CENTER;
-        card.addView(cardMid, midLp);
-        TextView play = new TextView(this);
-        play.setText("\u25b6");
-        play.setTextSize(22);
-        play.setTextColor(0xFF0B3D2E);
-        play.setGravity(android.view.Gravity.CENTER);
-        play.setContentDescription("Start guest");
-        android.graphics.drawable.GradientDrawable playBg =
-            new android.graphics.drawable.GradientDrawable();
-        playBg.setShape(
-            android.graphics.drawable.GradientDrawable.OVAL);
-        playBg.setColor(0xFFFFFFFF);
-        play.setBackground(playBg);
-        android.widget.FrameLayout.LayoutParams playLp =
-            new android.widget.FrameLayout.LayoutParams(
-                (int)(58*den),(int)(58*den));
-        playLp.gravity = android.view.Gravity.BOTTOM
-            | android.view.Gravity.END;
-        playLp.setMargins(0,0,(int)(16*den),(int)(16*den));
-        card.addView(play, playLp);
-        LinearLayout.LayoutParams cardLp =
-            new LinearLayout.LayoutParams(
-                (int)(184*den),(int)(204*den));
-        cardLp.topMargin = (int)(36*den);
-        home.addView(card, cardLp);
-        TextView name = new TextView(this);
-        name.setText(hasTree ? "Nexus S \u00b7 Android 2.3.6"
-            : "No guest yet");
-        name.setTextSize(19);
-        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        name.setTextColor(0xFFF2F2F5);
-        LinearLayout.LayoutParams nameLp =
-            new LinearLayout.LayoutParams((int)(200*den),-2);
-        nameLp.topMargin = (int)(14*den);
-        nameLp.leftMargin = (int)(6*den);
-        home.addView(name, nameLp);
-        TextView spec = new TextView(this);
-        spec.setText(hasTree ? "480\u00d7800 \u00b7 API 10 \u00b7 imported"
-            : "Tap + to import the stock factory zip");
-        spec.setTextSize(13);
-        spec.setTextColor(0xFF9E9EA7);
-        LinearLayout.LayoutParams specLp =
-            new LinearLayout.LayoutParams((int)(220*den),-2);
-        specLp.topMargin = (int)(4*den);
-        specLp.leftMargin = (int)(6*den);
-        home.addView(spec, specLp);
+        subLp.topMargin = (int)(2*den);
+        subLp.bottomMargin = (int)(18*den);
+        home.addView(subtitle, subLp);
+        ScrollView homeScroll = new ScrollView(this);
+        homeList = new LinearLayout(this);
+        homeList.setOrientation(LinearLayout.VERTICAL);
+        homeScroll.addView(homeList,
+            new android.widget.FrameLayout.LayoutParams(-1,-2));
+        home.addView(homeScroll,
+            new LinearLayout.LayoutParams(-1, 0, 1f));
         homeRoot.addView(home, new android.widget.FrameLayout
             .LayoutParams(-1,-1));
         TextView fab = new TextView(this);
         fab.setText("+");
-        fab.setTextSize(34);
+        fab.setTextSize(30);
         fab.setTextColor(0xFFFFFFFF);
         fab.setGravity(android.view.Gravity.CENTER);
         fab.setContentDescription("Import firmware");
         android.graphics.drawable.GradientDrawable fabBg =
-            new android.graphics.drawable.GradientDrawable();
-        fabBg.setColor(0xFF0B5FA5);
-        fabBg.setCornerRadius(20*den);
+            new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable
+                    .Orientation.TL_BR,
+                new int[]{0xFF12B5A5, 0xFF1DB954});
+        fabBg.setShape(
+            android.graphics.drawable.GradientDrawable.OVAL);
         fab.setBackground(fabBg);
         android.widget.FrameLayout.LayoutParams fabLp =
             new android.widget.FrameLayout.LayoutParams(
-                (int)(68*den),(int)(68*den));
+                (int)(60*den),(int)(60*den));
         fabLp.gravity = android.view.Gravity.BOTTOM
             | android.view.Gravity.END;
-        fabLp.setMargins(0,0,(int)(22*den),(int)(26*den));
+        fabLp.setMargins(0,0,(int)(20*den),(int)(22*den));
         homeRoot.addView(fab, fabLp);
         homeView = homeRoot;
         frame.addView(homeRoot, new android.widget.FrameLayout
             .LayoutParams(-1,-1));
-        View.OnClickListener cardClick =
-            new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (new File(guestRoot(),
-                        "system/bin/servicemanager").exists()) {
-                    homeView.setVisibility(View.GONE);
-                    new Thread(new Runnable() {
-                        @Override public void run() { startStage2(); }
-                    }).start();
-                } else {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType("*/*");
-                    startActivityForResult(i, REQ_IMPORT);
-                }
-            }
-        };
-        card.setOnClickListener(cardClick);
-        play.setOnClickListener(cardClick);
-        cardMenu.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                menuBtn.performClick();
-            }
-        });
+        homeMenuBtn = menuBtn;
+        rebuildHomeList();
         fab.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                importGuest = firstEmptyGuestSlot();
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("*/*");
@@ -1217,7 +1319,7 @@ public class MainActivity extends Activity {
                             android.view.MenuItem mi) {
                         String t = String.valueOf(mi.getTitle());
                         if ("Start".equals(t)) {
-                            if (homeView != null) homeView.setVisibility(View.GONE);
+                            enterGuestScreen();
                             new Thread(new Runnable() {
                                 @Override public void run() {
                                     startStage2();
@@ -1232,6 +1334,8 @@ public class MainActivity extends Activity {
                             i.setType("*/*");
                             startActivityForResult(i, REQ_IMPORT);
                         } else if ("Logs".equals(t)) {
+                            if (homeView != null)
+                                homeView.setVisibility(View.GONE);
                             boolean show = logScroll.getVisibility()
                                 != View.VISIBLE;
                             logScroll.setVisibility(show
@@ -1351,8 +1455,10 @@ public class MainActivity extends Activity {
                 try {
                     append("\n== import start ==\n");
                     InputStream in = getContentResolver().openInputStream(uri);
+                    activeGuest = importGuest;
                     Importer.Result r = Importer.importFirmware(in,
-                        guestRoot(), new Importer.Log() {
+                        new File(getFilesDir(), importGuest),
+                        new Importer.Log() {
                             @Override public void log(String s) {
                                 append(s + "\n");
                             }
@@ -1365,6 +1471,9 @@ public class MainActivity extends Activity {
                     append("[import failed: " + e + "]\n");
                 }
                 saveLog();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { rebuildHomeList(); }
+                });
             }
         }).start();
     }
@@ -3868,5 +3977,16 @@ public class MainActivity extends Activity {
         setLamp(0xFFD32F2F, "guest stopped");
         append("guest stopped.\n");
         saveLog();
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (homeView != null)
+                    homeView.setVisibility(View.VISIBLE);
+                if (navBarView != null)
+                    navBarView.setVisibility(View.GONE);
+                if (hairlineView != null)
+                    hairlineView.setVisibility(View.GONE);
+                rebuildHomeList();
+            }
+        });
     }
 }
