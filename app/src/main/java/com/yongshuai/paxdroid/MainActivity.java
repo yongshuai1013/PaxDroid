@@ -1615,8 +1615,9 @@ public class MainActivity extends Activity {
     // Native-engine stage 0 probe (reduced 2026-12-18):
     // runs libn64probe.so, which forks an arm64 guest
     // payload under a ptrace supervisor and checks uname
-    // answering plus /system path translation into the
-    // probe tree. Output lands in the host log verbatim
+    // answering, /system path translation into the probe
+    // tree, and the virtual uid/gid round-trip. Output
+    // lands in the host log verbatim
     // (downloadable via Log file); verdict is the probe's
     // own SUP verdict line, never assumed here.
     private void runNativeProbe() {

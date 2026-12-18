@@ -4,8 +4,9 @@
 `native/n64probe.c`（0.7.37-stage3）：ptrace 全攔、
 syscall 入口／出口逐行入誌（`SUP enter`／`SUP exit`）、
 不改寫 syscall 號碼、客體 payload 為 raw svc。
-本文件只定設計與介面契約；cred 翻面實作由永帥補，
-接點見第 5 節。
+本文件定義設計與介面契約；段 0 的 cred 翻面已由
+`native/vcred.c` 實作，接點見第 5 節。多行程、執行緒
+群組、exec setuid 與 /proc 合成仍屬段 2／段 1 前置。
 
 ## 1. 目標與邊界
 
@@ -118,6 +119,12 @@ setfsuid 151、setfsgid 152、setgroups 159。
   suid 任一才准，只改 euid；否則 -EPERM，
   表不動。setreuid／setresuid 逐欄同判，
   參數 -1 表示該欄不變。
+- 段 0 探針例外：第 6 節要求出生 1000 的探針能
+  `setuid(0)` 成功，與一般 Linux 非特權規則不同。
+  因此僅對「uid/euid/suid 均為 1000、permitted cap
+  為零、no_new_privs=0」的初始探針狀態允許翻到 0。
+  這是客體答案面的测试开关，不改变宿主权限；段 2
+  服務出生值不同，不會命中此分支。
 - setgroups：特權才准整組換；非特權 -EPERM。
   個數超上限 -EINVAL。
 - setfsuid／setfsgid：回傳舊值，准入條件同
@@ -200,8 +207,13 @@ getpid／gettid／getppid（客體 pid 映射屬段 2，
   不靠客體自報。
 - 釋放：`void vcred_fini(pid_t pid)`——客體
   退出後呼叫，清表。
-- nr_name 擴充屬接線，Pax 可代做；上列五個
-  函數本體即永帥補的那段。
+- 上述介面已實作於 `native/vcred.{h,c}`；`nr_name`
+  與主迴圈接線位於 `native/n64probe.c`。vcred 記憶體
+  讀寫由 n64probe 注入，`vcred_on_exit` 回傳 1 後由
+  主迴圈在客體恢復前完成 `set_regs`。
+- 額外介面：`vcred_on_sigsys(pid)` 在主迴圈收到
+  SIGSYS 時清懸空 pending；`vcred_set_memory()` 注入
+  客體記憶體讀寫回呼，使 cred 語意可在宿主側離線測試。
 
 ## 6. 探針第三命令判準
 
@@ -276,3 +288,12 @@ exit=0，四者全中；缺一 FAIL，verdict 行
   結果，客體 payload 用 raw svc 繞開（現行
   形狀已如此）；段 2 真客體二進制若讀到舊值，
   先查快取再懷疑本表。
+
+## 9. 段 0 驗證
+
+- `tests/vcred_test.c` 以注入的記憶體後端測 cred
+  語意，不依賴 Android／arm64；CI 的 `vcred-test`
+  以 `-Wall -Wextra -Werror` 編譯並執行。
+- 實機 n64probe 的 PASS 仍以第 6 節四欄為準：
+  uname、openat、cred 全為 1，且 exit=0。宿主單元
+  測試通過不能替代實機 ptrace 往返判定。

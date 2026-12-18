@@ -6,6 +6,13 @@ on:
   workflow_dispatch:
 
 jobs:
+  vcred-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test virtual credential semantics
+        run: cc -std=c11 -O2 -Wall -Wextra -Werror -I native -o /tmp/vcred_test tests/vcred_test.c native/vcred.c && /tmp/vcred_test
+
   qemu:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -23,7 +30,7 @@ jobs:
           musl-gcc -O2 -Wall -Wextra -static \
             -o out/launcher native/launcher.c
           musl-gcc -O2 -Wall -Wextra -static \
-            -o out/n64probe native/n64probe.c
+            -o out/n64probe native/n64probe.c native/vcred.c
           file out/binderd out/launcher out/n64probe
           ls -l out/binderd out/launcher out/n64probe
       - uses: actions/upload-artifact@v4
@@ -37,7 +44,7 @@ jobs:
             out/BUILD-MANIFEST.txt
 
   apk:
-    needs: qemu
+    needs: [qemu, vcred-test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
