@@ -724,18 +724,18 @@ public class MainActivity extends Activity {
                     android.graphics.Paint.ANTI_ALIAS_FLAG);
             if (isPressed()) {
                 p.setStyle(android.graphics.Paint.Style.FILL);
-                p.setColor(0x3333B5E5);
+                p.setColor(0x1F7BD8BE);
                 cv.drawCircle(cx, cy, 24 * den, p);
             }
             p.setStyle(android.graphics.Paint.Style.STROKE);
             p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
             p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-            // halo pass, then ink pass (AE Holo shape)
-            for (int pass = 0; pass < 2; pass++) {
-                p.setStrokeWidth((pass == 0 ? 5f : 1.8f) * den);
-                p.setColor(pass == 0
-                    ? (isPressed() ? 0x59FFFFFF : 0x29FFFFFF)
-                    : 0xEBFFFFFF);
+            // M3: single 2dp stroke in onSurfaceVariant,
+            // primary while pressed; no halo.
+            for (int pass = 0; pass < 1; pass++) {
+                p.setStrokeWidth(2f * den);
+                p.setColor(isPressed()
+                    ? 0xFF7BD8BE : 0xFFBFC9C3);
                 android.graphics.Path path =
                     new android.graphics.Path();
                 if (kind == 0) { // back: u-turn arrow
@@ -846,7 +846,9 @@ public class MainActivity extends Activity {
     private LinearLayout homeList;
     private View navBarView;
     private View hairlineView;
-    private TextView homeMenuBtn;
+    private View homeMenuBtn;
+    private android.widget.FrameLayout rootFrame;
+    private View guestSheetView;
     private View guestSettingsView;
     private View globalSettingsView;
     private LinearLayout guestSettingsBody;
@@ -988,6 +990,7 @@ public class MainActivity extends Activity {
     private static final int ICON_DELETE = 8;
     private static final int ICON_INFO = 9;
     private static final int ICON_PHONE = 10;
+    private static final int ICON_MORE = 11;
     // Material Symbols shape language, self-drawn
     // 24dp glyphs; no asset files.
     private class M3IconView extends View {
@@ -1135,6 +1138,11 @@ public class MainActivity extends Activity {
                 p.setStyle(android.graphics.Paint.Style.FILL);
                 cv.drawCircle(cx, cy + 6.5f * den,
                     1.4f * den, p);
+            } else if (kind == ICON_MORE) {
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                for (int i = -1; i <= 1; i++)
+                    cv.drawCircle(cx, cy + i * 7 * den,
+                        2 * den, p);
             } else { // info
                 p.setStyle(android.graphics.Paint.Style.STROKE);
                 p.setStrokeWidth(2f * den);
@@ -1430,6 +1438,10 @@ public class MainActivity extends Activity {
         rebuildHomeList();
     }
     @Override public void onBackPressed() {
+        if (guestSheetView != null) {
+            dismissGuestSheet();
+            return;
+        }
         if ((guestSettingsView != null
                 && guestSettingsView.getVisibility() == View.VISIBLE)
             || (globalSettingsView != null
@@ -1590,6 +1602,136 @@ public class MainActivity extends Activity {
         globalSettingsView.bringToFront();
     }
 
+    // M3 modal bottom sheet (m3.material.io bottom
+    // sheets specs): scrim, surfaceContainerLow
+    // container, extra-large 28dp top corners, drag
+    // handle 32x4dp in a 48dp target, list-item rows.
+    // Chosen over an M3 menu: seven grouped actions
+    // with icons read as a sheet, matching the guest
+    // settings page grouping; a menu is for short
+    // ungrouped choices anchored to its button.
+    private void dismissGuestSheet() {
+        if (guestSheetView != null
+                && guestSheetView.getParent() != null)
+            ((android.view.ViewGroup) guestSheetView
+                .getParent()).removeView(guestSheetView);
+        guestSheetView = null;
+    }
+    private View.OnClickListener sheetAction(
+            final Runnable r) {
+        return new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissGuestSheet();
+                r.run();
+            }
+        };
+    }
+    private void showGuestSheet() {
+        dismissGuestSheet();
+        final android.widget.FrameLayout overlay =
+            new android.widget.FrameLayout(this);
+        overlay.setBackgroundColor(0x52000000);
+        overlay.setClickable(true);
+        overlay.setOnClickListener(
+            new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dismissGuestSheet();
+            }
+        });
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg =
+            new android.graphics.drawable.GradientDrawable();
+        bg.setColor(M3_SURFACE_CONTAINER_LOW);
+        float r = dp(28);
+        bg.setCornerRadii(new float[]{
+            r, r, r, r, 0, 0, 0, 0});
+        sheet.setBackground(bg);
+        sheet.setElevation(dp(1));
+        sheet.setClickable(true);
+        sheet.setPadding(0, 0, 0, dp(16));
+        android.widget.FrameLayout handleBox =
+            new android.widget.FrameLayout(this);
+        View handle = new View(this);
+        handle.setBackground(m3Shape(
+            M3_ON_SURFACE_VARIANT, 2));
+        android.widget.FrameLayout.LayoutParams hLp =
+            new android.widget.FrameLayout.LayoutParams(
+                dp(32), dp(4));
+        hLp.gravity = android.view.Gravity.CENTER;
+        handleBox.addView(handle, hLp);
+        sheet.addView(handleBox,
+            new LinearLayout.LayoutParams(-1, dp(48)));
+        ScrollView sheetScroll = new ScrollView(this);
+        LinearLayout sheetBody = new LinearLayout(this);
+        sheetBody.setOrientation(LinearLayout.VERTICAL);
+        sheetScroll.addView(sheetBody,
+            new android.widget.FrameLayout
+                .LayoutParams(-1, -2));
+        sheet.addView(sheetScroll,
+            new LinearLayout.LayoutParams(-1, -2));
+        settingsSection(sheetBody, "Actions");
+        settingsRow(sheetBody, ICON_PLAY, "Start",
+            "Boot this guest", false, sheetAction(
+            new Runnable() { @Override public void run() {
+                startGuestSlot(activeGuest);
+            }}));
+        settingsRow(sheetBody, ICON_STOP, "Stop",
+            "Stop the running guest", false, sheetAction(
+            new Runnable() { @Override public void run() {
+                stopGuest();
+            }}));
+        settingsRow(sheetBody, ICON_DOWNLOAD, "Import firmware",
+            "Replace this guest tree (" + activeGuest + ")",
+            false, sheetAction(
+            new Runnable() { @Override public void run() {
+                if (guestRunning) {
+                    Toast.makeText(MainActivity.this,
+                        "Stop the running guest first",
+                        Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                importGuest = activeGuest;
+                Intent i = new Intent(
+                    Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_IMPORT);
+            }}));
+        settingsSection(sheetBody, "Logs");
+        settingsRow(sheetBody, ICON_LIST, "Logs",
+            "View host log", false, sheetAction(
+            new Runnable() { @Override public void run() {
+                showLogs();
+            }}));
+        settingsRow(sheetBody, ICON_DOWNLOAD, "Log file",
+            "Save log to Download", false, sheetAction(
+            new Runnable() { @Override public void run() {
+                downloadLog();
+            }}));
+        settingsRow(sheetBody, ICON_COPY, "Copy log", null,
+            false, sheetAction(
+            new Runnable() { @Override public void run() {
+                copyLog();
+            }}));
+        settingsSection(sheetBody, "Data");
+        settingsRow(sheetBody, ICON_DELETE, "Clear data",
+            "Erase guest settings and installed apps", true,
+            sheetAction(
+            new Runnable() { @Override public void run() {
+                confirmClearData();
+            }}));
+        android.widget.FrameLayout.LayoutParams sLp =
+            new android.widget.FrameLayout.LayoutParams(
+                -1, -2);
+        sLp.gravity = android.view.Gravity.BOTTOM;
+        overlay.addView(sheet, sLp);
+        guestSheetView = overlay;
+        rootFrame.addView(overlay,
+            new android.widget.FrameLayout
+                .LayoutParams(-1, -1));
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -1609,6 +1751,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(0xFF000000);
         android.widget.FrameLayout frame =
             new android.widget.FrameLayout(this);
+        rootFrame = frame;
         root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1f));
         fbView = new ImageView(this);
         fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1619,10 +1762,10 @@ public class MainActivity extends Activity {
         logView.setTextIsSelectable(true);
         logView.setTextSize(10);
         logView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        logView.setTextColor(0xFFEEEEEE);
+        logView.setTextColor(M3_ON_SURFACE);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(logView);
-        scroll.setBackgroundColor(0xF2111111);
+        scroll.setBackgroundColor(0xF2101613);
         logScroll = scroll;
         scroll.setVisibility(View.GONE);
         frame.addView(scroll, new android.widget.FrameLayout
@@ -1631,24 +1774,23 @@ public class MainActivity extends Activity {
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        pill.setPadding(pad, pad / 2, pad, pad / 2);
+        pill.setPadding(dp(12), dp(8), dp(12), dp(8));
         android.graphics.drawable.GradientDrawable pillBg =
             new android.graphics.drawable.GradientDrawable();
-        pillBg.setColor(0xCC1C1C1E);
+        pillBg.setColor(M3_SURFACE_CONTAINER);
         pillBg.setCornerRadius(999f);
         pill.setBackground(pillBg);
         lampView = new View(this);
-        int dot = (int) (12 * den);
+        int dot = dp(8);
         lampView.setLayoutParams(
             new LinearLayout.LayoutParams(dot, dot));
         setLampDrawable(0xFFD32F2F);
         pill.addView(lampView);
         statusView = new TextView(this);
-        statusView.setTextSize(11);
-        statusView.setTextColor(0xFFEEEEEE);
+        m3Type(statusView, 12, true, M3_ON_SURFACE);
         LinearLayout.LayoutParams stlp =
             new LinearLayout.LayoutParams(-2, -2);
-        stlp.leftMargin = pad;
+        stlp.leftMargin = dp(8);
         pill.addView(statusView, stlp);
         android.widget.FrameLayout.LayoutParams pillLp =
             new android.widget.FrameLayout.LayoutParams(-2, -2);
@@ -1656,35 +1798,27 @@ public class MainActivity extends Activity {
             | android.view.Gravity.START;
         pillLp.setMargins(pad, pad, pad, pad);
         frame.addView(pill, pillLp);
-        final TextView menuBtn = new TextView(this);
-        menuBtn.setText("\u22ee");
-        menuBtn.setTextSize(22);
-        menuBtn.setTextColor(0xFFEEEEEE);
-        menuBtn.setGravity(android.view.Gravity.CENTER);
-        menuBtn.setContentDescription("Menu");
-        android.graphics.drawable.GradientDrawable menuBg =
-            new android.graphics.drawable.GradientDrawable();
-        menuBg.setShape(
-            android.graphics.drawable.GradientDrawable.OVAL);
-        menuBg.setColor(0xCC2A2A2E);
-        menuBtn.setBackground(menuBg);
-        int menuSize = (int) (40 * den);
+        final M3IconView menuBtn = m3IconButton(
+            ICON_MORE, M3_ON_SURFACE, "Menu");
+        menuBtn.setBackground(m3Ripple(
+            M3_SURFACE_CONTAINER, 24,
+            (M3_ON_SURFACE & 0x00FFFFFF) | 0x1F000000));
         android.widget.FrameLayout.LayoutParams menuLp =
             new android.widget.FrameLayout.LayoutParams(
-                menuSize, menuSize);
+                dp(48), dp(48));
         menuLp.gravity = android.view.Gravity.TOP
             | android.view.Gravity.END;
         menuLp.setMargins(pad, pad, pad, pad);
         frame.addView(menuBtn, menuLp);
         View hairline = new View(this);
-        hairline.setBackgroundColor(0xFF2A2A2E);
+        hairline.setBackgroundColor(M3_OUTLINE_VARIANT);
         hairlineView = hairline;
         hairline.setVisibility(View.GONE);
         root.addView(hairline, new LinearLayout.LayoutParams(
             -1, Math.max(1, (int) den)));
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
-        navBar.setBackgroundColor(0xFF111113);
+        navBar.setBackgroundColor(M3_SURFACE_CONTAINER);
         String[] keyNames = {"Back", "Home", "Menu", "Power"};
         final int[] keyCodes = {158, 172, 139, 116};
         for (int i = 0; i < keyNames.length; i++) {
@@ -1835,61 +1969,7 @@ public class MainActivity extends Activity {
         setStatus("not running");
         menuBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                android.widget.PopupMenu pm =
-                    new android.widget.PopupMenu(
-                        MainActivity.this, v);
-                String[] items = {"Start", "Stop",
-                    "Import firmware", "Logs", "Log file",
-                    "Copy log", "Clear data"};
-                for (String it : items) pm.getMenu().add(it);
-                pm.setOnMenuItemClickListener(
-                    new android.widget.PopupMenu
-                        .OnMenuItemClickListener() {
-                    @Override public boolean onMenuItemClick(
-                            android.view.MenuItem mi) {
-                        String t = String.valueOf(mi.getTitle());
-                        if ("Start".equals(t)) {
-                            enterGuestScreen();
-                            new Thread(new Runnable() {
-                                @Override public void run() {
-                                    startStage2();
-                                }
-                            }).start();
-                        } else if ("Stop".equals(t)) {
-                            stopGuest();
-                        } else if ("Import firmware".equals(t)) {
-                            Intent i = new Intent(
-                                Intent.ACTION_OPEN_DOCUMENT);
-                            i.addCategory(Intent.CATEGORY_OPENABLE);
-                            i.setType("*/*");
-                            startActivityForResult(i, REQ_IMPORT);
-                        } else if ("Logs".equals(t)) {
-                            if (homeView != null)
-                                homeView.setVisibility(View.GONE);
-                            boolean show = logScroll.getVisibility()
-                                != View.VISIBLE;
-                            logScroll.setVisibility(show
-                                ? View.VISIBLE : View.GONE);
-                            fbView.setVisibility(show
-                                ? View.GONE : View.VISIBLE);
-                            if (show) scheduleLogRender();
-                        } else if ("Log file".equals(t)) {
-                            downloadLog();
-                        } else if ("Copy log".equals(t)) {
-                            ClipboardManager cm = (ClipboardManager)
-                                getSystemService(
-                                    Context.CLIPBOARD_SERVICE);
-                            cm.setPrimaryClip(ClipData.newPlainText(
-                                "paxdroid", log.toString()));
-                            Toast.makeText(MainActivity.this,
-                                "copied", Toast.LENGTH_SHORT).show();
-                        } else if ("Clear data".equals(t)) {
-                            confirmClearData();
-                        }
-                        return true;
-                    }
-                });
-                pm.show();
+                showGuestSheet();
             }
         });
         append("PaxDroid " + versionName()
