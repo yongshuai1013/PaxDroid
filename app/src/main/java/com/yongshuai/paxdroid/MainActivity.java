@@ -854,6 +854,8 @@ public class MainActivity extends Activity {
     private LinearLayout guestSettingsBody;
     private LinearLayout globalSettingsBody;
     private String settingsSlot = "guest";
+    private volatile String probeState =
+        "Stage 0: uname + path translation, not run yet";
     private volatile String activeGuest = "guest";
     private volatile String importGuest = "guest";
 
@@ -1595,11 +1597,78 @@ public class MainActivity extends Activity {
             new View.OnClickListener() {
                 @Override public void onClick(View v) { copyLog(); }
             });
+        settingsSection(globalSettingsBody, "Diagnostics");
+        settingsRow(globalSettingsBody, ICON_LIST,
+            "Native engine probe", probeState, false,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    runNativeProbe();
+                }
+            });
         settingsSection(globalSettingsBody, "About");
         settingsRow(globalSettingsBody, ICON_INFO, "PaxDroid",
             versionName(), false, null);
         globalSettingsView.setVisibility(View.VISIBLE);
         globalSettingsView.bringToFront();
+    }
+
+    // Native-engine stage 0 probe (reduced 2026-12-18):
+    // runs libn64probe.so, which forks an arm64 guest
+    // payload under a ptrace supervisor and checks uname
+    // answering plus /system path translation into the
+    // probe tree. Output lands in the host log verbatim
+    // (downloadable via Log file); verdict is the probe's
+    // own SUP verdict line, never assumed here.
+    private void runNativeProbe() {
+        if ("Running\u2026".equals(probeState)) return;
+        probeState = "Running\u2026";
+        openGlobalSettings();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String verdict = "FAIL (no verdict line)";
+                try {
+                    String exe = new File(
+                        getApplicationInfo().nativeLibraryDir,
+                        "libn64probe.so").getAbsolutePath();
+                    File root = new File(getFilesDir(),
+                        "n64probe-root");
+                    append("\n== native probe start ==\n");
+                    Process proc = new ProcessBuilder(exe,
+                        root.getAbsolutePath())
+                        .redirectErrorStream(true).start();
+                    java.io.BufferedReader br =
+                        new java.io.BufferedReader(
+                            new java.io.InputStreamReader(
+                                proc.getInputStream(),
+                                StandardCharsets.UTF_8));
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        append("probe: " + line + "\n");
+                        if (line.startsWith("SUP verdict"))
+                            verdict = line.substring(12);
+                    }
+                    int rc = proc.waitFor();
+                    append("== native probe end rc=" + rc
+                        + " ==\n");
+                    if (rc != 0 && verdict.endsWith("PASS"))
+                        verdict = "FAIL rc=" + rc;
+                } catch (Exception e) {
+                    append("probe failed to run: " + e + "\n");
+                    verdict = "FAIL (" + e + ")";
+                }
+                probeState = "Stage 0 verdict: " + verdict;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        Toast.makeText(MainActivity.this,
+                            probeState, Toast.LENGTH_LONG).show();
+                        if (globalSettingsView != null
+                            && globalSettingsView
+                                .getVisibility() == View.VISIBLE)
+                            openGlobalSettings();
+                    }
+                });
+            }
+        }).start();
     }
 
     // M3 modal bottom sheet (m3.material.io bottom

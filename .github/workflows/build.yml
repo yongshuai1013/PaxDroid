@@ -22,7 +22,10 @@ jobs:
             -o out/binderd native/binderd.c
           musl-gcc -O2 -Wall -Wextra -static \
             -o out/launcher native/launcher.c
-          file out/binderd out/launcher; ls -l out/binderd out/launcher
+          musl-gcc -O2 -Wall -Wextra -static \
+            -o out/n64probe native/n64probe.c
+          file out/binderd out/launcher out/n64probe
+          ls -l out/binderd out/launcher out/n64probe
       - uses: actions/upload-artifact@v4
         with:
           name: qemu-arm
@@ -30,6 +33,7 @@ jobs:
             out/qemu-arm
             out/binderd
             out/launcher
+            out/n64probe
             out/BUILD-MANIFEST.txt
 
   apk:

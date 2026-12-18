@@ -8,7 +8,7 @@ PROJ="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$PROJ/out"
 WORK="${WORK:-$PROJ/.build-apk}"
 mkdir -p "$WORK" "$OUT"
-for f in qemu-arm binderd launcher busybox-arm hello-arm; do
+for f in qemu-arm binderd launcher n64probe busybox-arm hello-arm; do
   [ -f "$OUT/$f" ] || { echo "missing $OUT/$f"; exit 1; }
 done
 
@@ -72,6 +72,7 @@ PYEOF
 cp "$OUT/qemu-arm" "$WORK/stage/lib/arm64-v8a/libqemu.so"
 cp "$OUT/binderd" "$WORK/stage/lib/arm64-v8a/libbinderd.so"
 cp "$OUT/launcher" "$WORK/stage/lib/arm64-v8a/liblauncher.so"
+cp "$OUT/n64probe" "$WORK/stage/lib/arm64-v8a/libn64probe.so"
 cp "$OUT/busybox-arm" "$WORK/stage/assets/busybox-arm"
 cp "$OUT/hello-arm" "$WORK/stage/assets/hello-arm"
 
