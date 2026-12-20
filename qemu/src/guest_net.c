@@ -864,8 +864,12 @@ int guest_net_answer(int fd, const void *msg, size_t len)
     } else if (req->nlmsg_flags & NLM_F_ACK) {
         n = make_ack(buf, req, port);
     } else {
-        nlog("дескриптор %d: тип %u, флаги 0x%x — ни дамп, ни ack, молчим",
-             fd, req->nlmsg_type, req->nlmsg_flags);
+        /* Probe (0.7.40): a non-dump, non-ack request gets silence;
+         * if the guest blocks reading a reply this is the #271
+         * shape. Log a greppable marker; behaviour unchanged. */
+        nlog("NETLINK-UNANSWERED fd=%d type=%u flags=0x%x seq=%u "
+             "(not dump, not ack; silent)",
+             fd, req->nlmsg_type, req->nlmsg_flags, req->nlmsg_seq);
         return 0;
     }
 

@@ -2499,6 +2499,10 @@ public class MainActivity extends Activity {
         // 0.5.15 field OutOfResourcesException left no errno.
         env.put("GUEST_ASHMEM_LOG",
             new File(getFilesDir(), "guest-ashmem.log").getAbsolutePath());
+        // netlink probe (0.7.40): guest_net journal; unanswered
+        // non-dump requests log NETLINK-UNANSWERED lines.
+        env.put("GUEST_NET_LOG",
+            new File(getFilesDir(), "guest-net.log").getAbsolutePath());
         env.put("GUEST_UID", Integer.toString(uid));
         env.put("GUEST_GID", Integer.toString(gid));
         // qemu patch 0017: each guest process publishes its guest
@@ -3475,6 +3479,7 @@ public class MainActivity extends Activity {
         }
         new File(getFilesDir(), "guest-kill.log").delete();
         new File(getFilesDir(), "guest-exit.log").delete();
+        new File(getFilesDir(), "guest-net.log").delete();
         append("guest log buffers ready: dev/log/{main,system,radio,events}\n");
     }
 
@@ -4560,6 +4565,7 @@ public class MainActivity extends Activity {
             dumpJournal("kill-log", "guest-kill.log");
             dumpJournal("exit-log", "guest-exit.log");
             dumpJournal("ashmem-log", "guest-ashmem.log");
+            dumpJournal("net-log", "guest-net.log");
             dumpAnrTraces();
             setLamp(pass ? 0xFF2E7D32 : 0xFFD32F2F,
                 pass ? "desktop criteria met" : "stage 2 failed");
@@ -4605,11 +4611,13 @@ public class MainActivity extends Activity {
                     if (traces.isFile() && traces.length() > 0
                             && !tracesDumped) {
                         tracesDumped = true;
+                        dumpJournal("net-log", "guest-net.log");
                         dumpAnrTraces();
                         saveLog();
                     }
                     if (!isAlive(zyProc)) { stood = false; break; }
                 }
+                dumpJournal("net-log", "guest-net.log");
                 dumpAnrTraces();
                 append("stand judgement: "
                     + (stood ? "PASS 300s" : "FAIL zygote died")
