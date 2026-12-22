@@ -2641,8 +2641,13 @@ public class MainActivity extends Activity {
         // page/count from a previous run cannot point the
         // preview at a blank page (0.5.7 desktop flashed
         // once, then black at fbPx=105372 PASS).
-        java.io.FileOutputStream ff = new java.io.FileOutputStream(
-            new File(getFilesDir(), "fb-flip"));
+        // Seek-write, never truncate: the preview thread mmaps
+        // this file, and a truncate-to-0 window would SIGBUS
+        // a still-live mapping from the previous run.
+        java.io.RandomAccessFile ff = new java.io.RandomAccessFile(
+            new File(getFilesDir(), "fb-flip"), "rw");
+        if (ff.length() < 16) ff.setLength(16);
+        ff.seek(0);
         ff.write(new byte[16]);
         ff.close();
     }
@@ -4201,7 +4206,9 @@ public class MainActivity extends Activity {
                             drawFbSurface(lastBmp, paint);
                         }
                         if (!fb.exists()
-                                || fb.length() < pageBytes * 2L)
+                                || fb.length() < pageBytes * 2L
+                                || !flipFile.exists()
+                                || flipFile.length() < 16)
                             continue;
                         if (flipMap == null) {
                             flipRaf = new java.io.RandomAccessFile(
