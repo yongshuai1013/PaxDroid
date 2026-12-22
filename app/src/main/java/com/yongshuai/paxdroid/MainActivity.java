@@ -11,7 +11,6 @@ import android.os.Bundle;
 import android.view.View;
 import android.graphics.Bitmap;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,7 +39,10 @@ public class MainActivity extends Activity {
     private static final int REQ_DOWNLOAD = 2;
     private TextView logView;
     private View lampView;
-    private ImageView fbView;
+    private android.view.SurfaceView fbView;
+    private volatile boolean fbSurfaceReady;
+    private volatile boolean fbSurfaceDirty;
+    private final Object fbSurfaceLock = new Object();
     private volatile long fbNonZeroPx;
     private volatile long fbFrames;
     private volatile boolean fbPreviewRunning;
@@ -153,17 +155,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void sendEv(int type, int code, int value) {
-        long now = System.currentTimeMillis();
-        byte[] ev = new byte[16];
-        java.nio.ByteBuffer bb =
-            java.nio.ByteBuffer.wrap(ev).order(
-                java.nio.ByteOrder.LITTLE_ENDIAN);
-        bb.putInt((int) (now / 1000));
-        bb.putInt((int) ((now % 1000) * 1000));
-        bb.putShort((short) type);
-        bb.putShort((short) code);
-        bb.putInt(value);
+    private void writeInput(byte[] ev) {
         synchronized (inputClients) {
             java.util.Iterator<java.io.OutputStream> it =
                 inputClients.iterator();
@@ -172,6 +164,32 @@ public class MainActivity extends Activity {
                 catch (Exception e) { it.remove(); }
             }
         }
+    }
+
+    // 0.7.41 smoothness segment 2 (RetroBox shape): one
+    // touch/key frame is encoded into a single byte[] and
+    // written once per session, instead of 7-8 separate
+    // 16B socket writes (each allocating a ByteBuffer) in
+    // the touch callback. Event content and order are
+    // unchanged; BTN_TOUCH still transition-only.
+    private void sendEvBatch(int[][] evs) {
+        long now = System.currentTimeMillis();
+        byte[] ev = new byte[evs.length * 16];
+        java.nio.ByteBuffer bb =
+            java.nio.ByteBuffer.wrap(ev).order(
+                java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < evs.length; i++) {
+            bb.putInt((int) (now / 1000));
+            bb.putInt((int) ((now % 1000) * 1000));
+            bb.putShort((short) evs[i][0]);
+            bb.putShort((short) evs[i][1]);
+            bb.putInt(evs[i][2]);
+        }
+        writeInput(ev);
+    }
+
+    private void sendEv(int type, int code, int value) {
+        sendEvBatch(new int[][]{{type, code, value}});
     }
 
     private int touchMoves;
@@ -188,10 +206,11 @@ public class MainActivity extends Activity {
         // pressure 64.
         if (action == android.view.MotionEvent.ACTION_UP
                 || action == android.view.MotionEvent.ACTION_CANCEL) {
-            if (touchDown) sendEv(1, 330, 0); // BTN_TOUCH up
+            boolean wasDown = touchDown;
             touchDown = false;
-            sendEv(0, 2, 0); // SYN_MT_REPORT, empty packet
-            sendEv(0, 0, 0); // SYN_REPORT
+            if (wasDown) sendEvBatch(new int[][]{
+                {1, 330, 0}, {0, 2, 0}, {0, 0, 0}});
+            else sendEvBatch(new int[][]{{0, 2, 0}, {0, 0, 0}});
             append("input: touch moves=" + touchMoves + "\n");
             touchMoves = 0;
             return;
@@ -200,29 +219,28 @@ public class MainActivity extends Activity {
             touchMoves++;
             inputMovesTotal++;
         }
-        sendEv(3, 0x39, 0); // ABS_MT_TRACKING_ID
-        sendEv(3, 0x35, x); // ABS_MT_POSITION_X
-        sendEv(3, 0x36, y); // ABS_MT_POSITION_Y
-        sendEv(3, 0x30, 40); // ABS_MT_TOUCH_MAJOR
-        sendEv(3, 0x3a, 64); // ABS_MT_PRESSURE
-        sendEv(0, 2, 0); // SYN_MT_REPORT
         if (!touchDown) {
-            sendEv(1, 330, 1); // BTN_TOUCH down, transition only
             touchDown = true;
+            sendEvBatch(new int[][]{
+                {3, 0x39, 0}, {3, 0x35, x}, {3, 0x36, y},
+                {3, 0x30, 40}, {3, 0x3a, 64}, {0, 2, 0},
+                {1, 330, 1}, {0, 0, 0}});
+        } else {
+            sendEvBatch(new int[][]{
+                {3, 0x39, 0}, {3, 0x35, x}, {3, 0x36, y},
+                {3, 0x30, 40}, {3, 0x3a, 64}, {0, 2, 0},
+                {0, 0, 0}});
         }
-        sendEv(0, 0, 0); // SYN_REPORT
     }
 
     private void sendKey(final int code) {
         if (!guestRunning) { append("input: key " + code + " ignored (guest not running)\n"); return; }
         new Thread(new Runnable() {
             @Override public void run() {
-                sendEv(1, code, 1);
-                sendEv(0, 0, 0);
+                sendEvBatch(new int[][]{{1, code, 1}, {0, 0, 0}});
                 try { Thread.sleep(80); }
                 catch (Exception ignored) {}
-                sendEv(1, code, 0);
-                sendEv(0, 0, 0);
+                sendEvBatch(new int[][]{{1, code, 0}, {0, 0, 0}});
                 append("input: key " + code + " sent to "
                     + inputClients.size() + " session(s)\n");
             }
@@ -235,6 +253,24 @@ public class MainActivity extends Activity {
     // page and the guest looked stuck. Host owns panel
     // state: toggle screenOff, blank preview immediately,
     // still send POWER so guest keyguard wakes on next.
+    // 0.7.41: blank the guest surface directly (host panel
+    // off / guest re-slept). Lock-screen fbwait path is
+    // untouched; this only replaces setImageBitmap(null).
+    private void blankFbSurface() {
+        synchronized (fbSurfaceLock) {
+            if (!fbSurfaceReady || fbView == null) return;
+            try {
+                android.graphics.Canvas c = fbView.getHolder()
+                    .lockHardwareCanvas();
+                if (c == null) return;
+                try { c.drawColor(0xFF000000); }
+                finally {
+                    fbView.getHolder().unlockCanvasAndPost(c);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
     private void writeScreenState(boolean off) {
         try {
             File f = new File(guestRoot(),
@@ -325,11 +361,7 @@ public class MainActivity extends Activity {
         append("input: power -> screen "
             + (off ? "off" : "on") + "\n");
         if (off) {
-            runOnUiThread(new Runnable() {
-                @Override public void run() {
-                    fbView.setImageBitmap(null);
-                }
-            });
+            blankFbSurface();
         }
         // 0.7.12 field: provisioned finally put=true
         // readback=1, but POWER to guest still blanked SF
@@ -447,11 +479,7 @@ public class MainActivity extends Activity {
                     append("input: guest re-slept after wake"
                         + " (fb blanked, flips weak); host"
                         + " resynced off, press Power to wake\n");
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            fbView.setImageBitmap(null);
-                        }
-                    });
+                    blankFbSurface();
                 }
             }
         }).start();
@@ -821,9 +849,8 @@ public class MainActivity extends Activity {
             // guest sees a finger that never lifts: input dead.
             // Resync with an empty MT lift on return.
             if (touchDown) {
-                sendEv(1, 330, 0);
-                sendEv(0, 2, 0);
-                sendEv(0, 0, 0);
+                sendEvBatch(new int[][]{
+                    {1, 330, 0}, {0, 2, 0}, {0, 0, 0}});
                 touchDown = false;
                 append("input: touch resync lift on resume\n");
             }
@@ -1823,9 +1850,30 @@ public class MainActivity extends Activity {
             new android.widget.FrameLayout(this);
         rootFrame = frame;
         root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1f));
-        fbView = new ImageView(this);
-        fbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        // 0.7.41 smoothness segment 2 (RetroBox shape):
+        // SurfaceView + hardware canvas drawn from the
+        // dedicated preview/render thread, instead of
+        // ImageView.setImageBitmap+invalidate on the UI
+        // thread competing with touch dispatch.
+        fbView = new android.view.SurfaceView(this);
         fbView.setBackgroundColor(0xFF000000);
+        fbView.getHolder().addCallback(
+            new android.view.SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(
+                    android.view.SurfaceHolder h) {
+                fbSurfaceReady = true;
+                fbSurfaceDirty = true;
+            }
+            @Override public void surfaceChanged(
+                    android.view.SurfaceHolder h,
+                    int f, int w, int ht) {
+                fbSurfaceDirty = true;
+            }
+            @Override public void surfaceDestroyed(
+                    android.view.SurfaceHolder h) {
+                fbSurfaceReady = false;
+            }
+        });
         frame.addView(fbView, new android.widget.FrameLayout
             .LayoutParams(-1, -1));
         logView = new TextView(this);
@@ -4077,21 +4125,20 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    // True-pixel fb preview. 0.7.32 smoothness segment 1:
-    // the old loop polled every 120ms (~8fps display cap),
-    // read both pages (1.5MB), scanned all 768k pixels,
-    // converted RGB565->ARGB8888 per pixel in Java and made
-    // a new Bitmap every tick, competing with the guest for
-    // CPU. Now: poll flip count every 16ms, read only when
-    // it changed and only the flip page (768KB), sample
-    // non-zero count (exact scan only near blank/threshold),
-    // copy RGB_565 straight into a reused double-buffered
-    // Bitmap. Fallback fuller-page read only when the flip
-    // page is status-bar-only/blank (0.6.1 shape); stick to
-    // flip page otherwise (0.7.0 tearing lesson); never
-    // replace a good frame with black (0.5.7 lesson).
-    // Measurement: perf line every 5s with guest flips/s,
-    // shown/s, input moves/s, tick work ms.
+    // True-pixel fb preview / render thread.
+    // 0.7.32 segment 1: 16ms flip poll, flip page only,
+    // sampled nz, RGB_565 double-buffered Bitmap.
+    // 0.7.41 segment 2 (RetroBox shape): framebuffer and
+    // flip file are mmap'd (no per-frame RAF readFully of
+    // 768KB), and frames are drawn from this dedicated
+    // thread onto a SurfaceView hardware canvas instead
+    // of ImageView on the UI thread. Judgement gates are
+    // unchanged: nz sampling + fuller-page fallback only
+    // when flip page is blank/status-bar-only, never
+    // replace a good frame with black, flip-mid-read
+    // retry. Lock-screen fbwait path untouched.
+    // Measurement: perf line every 5s (flips/s, shown/s,
+    // moves/s, tickMs).
     private void startFbPreview() {
         if (fbPreviewRunning) return;
         fbPreviewRunning = true;
@@ -4100,17 +4147,22 @@ public class MainActivity extends Activity {
                 File fb = new File(guestRoot(), "dev/graphics/fb0");
                 File flipFile = new File(getFilesDir(), "fb-flip");
                 final int pageBytes = 480 * 800 * 2;
-                byte[] buf = new byte[pageBytes];
                 Bitmap[] bmps = new Bitmap[2];
                 int bmpIdx = 0;
+                Bitmap lastBmp = null;
                 java.io.RandomAccessFile fbRaf = null;
                 java.io.RandomAccessFile flipRaf = null;
+                java.nio.MappedByteBuffer fbMap = null;
+                java.nio.ByteBuffer flipMap = null;
                 long lastCount = Long.MIN_VALUE;
                 int lastShow = -1;
                 long winStartMs = System.currentTimeMillis();
                 long winFlips = -1, winShown = 0, winMoves = 0;
                 long shown = 0, skipped = 0;
                 long tickTotalNs = 0, tickMaxNs = 0, tickN = 0;
+                android.graphics.Paint paint =
+                    new android.graphics.Paint(
+                        android.graphics.Paint.FILTER_BITMAP_FLAG);
                 while (propRunning) {
                     try {
                         Thread.sleep(16);
@@ -4143,51 +4195,63 @@ public class MainActivity extends Activity {
                             tickTotalNs = 0; tickMaxNs = 0; tickN = 0;
                             skipped = 0;
                         }
+                        if (fbSurfaceDirty && lastBmp != null
+                                && !screenOff) {
+                            fbSurfaceDirty = false;
+                            drawFbSurface(lastBmp, paint);
+                        }
                         if (!fb.exists()
                                 || fb.length() < pageBytes * 2L)
                             continue;
-                        if (flipRaf == null)
+                        if (flipMap == null) {
                             flipRaf = new java.io.RandomAccessFile(
                                 flipFile, "r");
-                        if (fbRaf == null)
+                            flipMap = flipRaf.getChannel().map(
+                                java.nio.channels.FileChannel
+                                    .MapMode.READ_ONLY, 0, 16)
+                                .order(java.nio.ByteOrder
+                                    .LITTLE_ENDIAN);
+                        }
+                        if (fbMap == null) {
                             fbRaf = new java.io.RandomAccessFile(
                                 fb, "r");
-                        long[] before = readFlip(flipRaf);
+                            fbMap = fbRaf.getChannel().map(
+                                java.nio.channels.FileChannel
+                                    .MapMode.READ_ONLY, 0,
+                                pageBytes * 2L);
+                        }
+                        long[] before = readFlip(flipMap);
                         if (before[1] < 0) continue;
                         if (before[1] == lastCount) continue;
                         long t0 = System.nanoTime();
                         int flipPage = (int) (before[0] & 1);
-                        fbRaf.seek((long) flipPage * pageBytes);
-                        fbRaf.readFully(buf);
-                        long[] after = readFlip(flipRaf);
+                        long nzFlip = sampledNz(fbMap,
+                            flipPage * pageBytes, pageBytes);
+                        int show = flipPage;
+                        long nzShow = nzFlip;
+                        long nzOther = -1;
+                        long[] after = readFlip(flipMap);
                         if (after[1] != before[1]) {
                             skipped++;
                             continue; // flip mid-read, retry
                         }
-                        lastCount = after[1];
-                        fbFlipsSeen = after[1];
-                        long nzFlip = sampledNz(buf);
-                        int show = flipPage;
-                        long nzShow = nzFlip;
-                        long nzOther = -1;
                         if (nzFlip <= 10000) {
-                            fbRaf.seek((long) (1 - flipPage)
-                                * pageBytes);
-                            byte[] other = new byte[pageBytes];
-                            fbRaf.readFully(other);
-                            long[] after2 = readFlip(flipRaf);
+                            nzOther = sampledNz(fbMap,
+                                (1 - flipPage) * pageBytes,
+                                pageBytes);
+                            long[] after2 = readFlip(flipMap);
                             if (after2[1] != before[1]) {
                                 skipped++;
                                 lastCount = Long.MIN_VALUE;
                                 continue;
                             }
-                            nzOther = sampledNz(other);
                             if (nzOther > nzFlip) {
                                 show = 1 - flipPage;
                                 nzShow = nzOther;
-                                buf = other;
                             }
                         }
+                        lastCount = after[1];
+                        fbFlipsSeen = after[1];
                         if (show != lastShow) {
                             lastShow = show;
                             append("fb preview: flipPage="
@@ -4213,28 +4277,34 @@ public class MainActivity extends Activity {
                         }
                         bmpIdx ^= 1;
                         final Bitmap bmp = bmps[bmpIdx];
-                        bmp.copyPixelsFromBuffer(
-                            java.nio.ByteBuffer.wrap(buf));
+                        java.nio.ByteBuffer page = fbMap.duplicate();
+                        page.position(show * pageBytes);
+                        page.limit(show * pageBytes + pageBytes);
+                        bmp.copyPixelsFromBuffer(page);
+                        // Page may have flipped during copy;
+                        // drop torn frame, retry next tick.
+                        if (readFlip(flipMap)[1] != before[1]) {
+                            skipped++;
+                            lastCount = Long.MIN_VALUE;
+                            continue;
+                        }
+                        lastBmp = bmp;
+                        if (drawFbSurface(bmp, paint)) {
+                            shown++;
+                            fbFrames++;
+                        }
                         long dt = System.nanoTime() - t0;
                         tickTotalNs += dt; tickN++;
                         if (dt > tickMaxNs) tickMaxNs = dt;
-                        shown++;
-                        fbFrames++;
-                        runOnUiThread(new Runnable() {
-                            @Override public void run() {
-                                if (!screenOff) {
-                                    fbView.setImageBitmap(bmp);
-                                    fbView.invalidate();
-                                }
-                            }
-                        });
                     } catch (Exception e) {
-                        // Reopen on next tick (file recreated).
+                        // Reopen/remap on next tick (file
+                        // recreated by a new guest boot).
                         try { if (fbRaf != null) fbRaf.close(); }
                         catch (Exception ignored) {}
                         try { if (flipRaf != null) flipRaf.close(); }
                         catch (Exception ignored) {}
                         fbRaf = null; flipRaf = null;
+                        fbMap = null; flipMap = null;
                         lastCount = Long.MIN_VALUE;
                     }
                 }
@@ -4242,37 +4312,69 @@ public class MainActivity extends Activity {
             }
         });
         t.setDaemon(true);
+        t.setName("guest-render");
         t.start();
     }
 
-    // Non-zero pixel estimate: sample every 16th pixel;
-    // exact scan when estimate is near blank/threshold so
-    // fbBlanked and the 10000 judgement gate stay exact
-    // where they matter.
-    private long sampledNz(byte[] buf) {
+    // Draw one 480x800 frame letterboxed (FIT_CENTER
+    // shape, same mapping as touch) on the hardware
+    // canvas. Returns false when surface is not ready.
+    private boolean drawFbSurface(Bitmap bmp,
+            android.graphics.Paint paint) {
+        synchronized (fbSurfaceLock) {
+            if (!fbSurfaceReady || fbView == null
+                    || screenOff) return false;
+            int vw = fbView.getWidth(), vh = fbView.getHeight();
+            if (vw == 0 || vh == 0) return false;
+            try {
+                android.graphics.Canvas c = fbView.getHolder()
+                    .lockHardwareCanvas();
+                if (c == null) return false;
+                try {
+                    float scale = Math.min(vw / 480f, vh / 800f);
+                    float w = 480f * scale, h = 800f * scale;
+                    android.graphics.RectF dst =
+                        new android.graphics.RectF(
+                            (vw - w) / 2f, (vh - h) / 2f,
+                            (vw + w) / 2f, (vh + h) / 2f);
+                    c.drawColor(0xFF000000);
+                    c.drawBitmap(bmp, null, dst, paint);
+                } finally {
+                    fbView.getHolder().unlockCanvasAndPost(c);
+                }
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+    }
+
+    // Non-zero pixel estimate over an mmap'd page: sample
+    // every 16th pixel; exact scan when estimate is near
+    // blank/threshold so the gates stay exact.
+    private long sampledNz(java.nio.ByteBuffer buf,
+            int offset, int length) {
         long sampled = 0;
-        for (int i = 0; i < buf.length; i += 32)
-            if (buf[i] != 0 || buf[i + 1] != 0) sampled++;
+        for (int i = offset; i < offset + length; i += 32)
+            if (buf.get(i) != 0 || buf.get(i + 1) != 0)
+                sampled++;
         long est = sampled * 16;
         if (est >= 20000) return est;
         long nz = 0;
-        for (int i = 0; i < buf.length; i += 2)
-            if (buf[i] != 0 || buf[i + 1] != 0) nz++;
+        for (int i = offset; i < offset + length; i += 2)
+            if (buf.get(i) != 0 || buf.get(i + 1) != 0) nz++;
         return nz;
     }
 
     // Flip file: 16 bytes LE {magic,page,count,pages}.
-    // Returns {page,count}; {-1,-1} when unreadable/absent.
-    private long[] readFlip(java.io.RandomAccessFile raf)
-            throws Exception {
-        byte[] w = new byte[16];
-        raf.seek(0);
-        raf.readFully(w);
-        long page = (w[4] & 0xffL) | ((w[5] & 0xffL) << 8)
-            | ((w[6] & 0xffL) << 16) | ((w[7] & 0xffL) << 24);
-        long count = (w[8] & 0xffL) | ((w[9] & 0xffL) << 8)
-            | ((w[10] & 0xffL) << 16) | ((w[11] & 0xffL) << 24);
-        return new long[]{page, count};
+    // Returns {page,count}; {-1,-1} when unreadable.
+    private long[] readFlip(java.nio.ByteBuffer flip) {
+        try {
+            return new long[]{flip.getInt(4) & 0xffffffffL,
+                flip.getInt(8) & 0xffffffffL};
+        } catch (Exception e) {
+            return new long[]{-1, -1};
+        }
     }
 
     private void startStage2() {
