@@ -503,7 +503,11 @@ bool guest_fwinit_prop_path(const void *sockaddr, socklen_t len)
     size_t off = offsetof(struct sockaddr_un, sun_path);
     size_t n, want = strlen(PROP_SOCKET);
 
-    if (!guest_fwinit() || !un || len <= off || un->sun_family != AF_UNIX) {
+    /* No guest_fwinit() gate: the host-orchestrated guest (no
+     * firmware init) also needs this check for the connect
+     * journal below; listener marking stays gated in
+     * guest_fwinit_prop_listener(). */
+    if (!un || len <= off || un->sun_family != AF_UNIX) {
         return false;
     }
     n = len - off;
@@ -512,6 +516,28 @@ bool guest_fwinit_prop_path(const void *sockaddr, socklen_t len)
     }
     return strnlen(un->sun_path, n) == want &&
            memcmp(un->sun_path, PROP_SOCKET, want) == 0;
+}
+
+/*
+ * Guest connect() to /dev/socket/property_service, result journal
+ * (patch 0102): one line in GUEST_NET_LOG (the journal the host
+ * already dumps as net-log), "PROP-CONNECT pid=<pid> ret=<ret>".
+ * ret is the target errno form: 0 connected, negative -errno
+ * (e.g. -2 ENOENT when nothing is bound at the filesystem path,
+ * the 0.7.43 4.4 field shape: host property service had bound
+ * the abstract namespace, every guest set failed before connect).
+ * Not gated on GUEST_FWINIT: host-orchestrated guests are exactly
+ * the ones whose property service lives in the host app.
+ */
+void guest_prop_connect_log(long ret)
+{
+    char line[128];
+    int n = snprintf(line, sizeof line, "PROP-CONNECT pid=%d ret=%ld\n",
+                     (int)getpid(), ret);
+
+    if (n > 0 && n < (int)sizeof line) {
+        put_line("GUEST_NET_LOG", line, (size_t)n);
+    }
 }
 
 static PropFd *pf_find(int fd)

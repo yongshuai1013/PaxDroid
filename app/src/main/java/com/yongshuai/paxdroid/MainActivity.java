@@ -75,6 +75,9 @@ public class MainActivity extends Activity {
     private PropertyStore props = new PropertyStore();
     private volatile boolean propRunning;
     private LocalServerSocket propServer;
+    // Bound LocalSocket owning the property_service fd; must
+    // stay referenced (same GC-finalize trap as voldBound).
+    private android.net.LocalSocket propBound;
     // vold stub sockets MUST stay referenced: the bound
     // LocalSocket owns the fd LocalServerSocket wraps; if it
     // is only a local, GC finalizes it and closes the fd,
@@ -2409,20 +2412,36 @@ public class MainActivity extends Activity {
         sockDir.mkdirs();
         File sock = new File(sockDir, "property_service");
         if (sock.exists()) sock.delete();
-        propServer = new LocalServerSocket(sock.getAbsolutePath());
+        // LocalServerSocket(String) binds the ABSTRACT
+        // namespace, not a filesystem path (same trap the
+        // vold stub hit in 0.5.7): guest clients connect to
+        // /dev/socket/property_service, translated under the
+        // guest root, and got ENOENT on every set -- 2.3
+        // tolerated the failure, 4.4 SystemServer.main
+        // throws on its first persist.sys.dalvik.vm.lib set
+        // and zygote exits (0.7.43 field, host log had zero
+        // "prop set" lines). Bind FILESYSTEM explicitly.
+        propBound = new android.net.LocalSocket();
+        propBound.bind(new android.net.LocalSocketAddress(
+            sock.getAbsolutePath(),
+            android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+        propServer = new LocalServerSocket(
+            propBound.getFileDescriptor());
+        final LocalServerSocket srv = propServer;
         propRunning = true;
         append("property service listening: " + sock.getAbsolutePath()
             + "\n");
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
-                while (propRunning) {
+                while (propRunning && srv == propServer) {
                     try {
-                        final LocalSocket c = propServer.accept();
+                        final LocalSocket c = srv.accept();
+                        append("property accept: conn\n");
                         new Thread(new Runnable() {
                             @Override public void run() { handleProp(c); }
                         }).start();
                     } catch (Exception e) {
-                        if (propRunning)
+                        if (propRunning && srv == propServer)
                             append("[property accept: " + e + "]\n");
                     }
                 }
@@ -2441,6 +2460,10 @@ public class MainActivity extends Activity {
                 int n = in.read(msg, got, 128 - got);
                 if (n < 0) break;
                 got += n;
+            }
+            if (got < 128) {
+                append("[property conn short: got=" + got
+                    + " of 128]\n");
             }
             if (got >= 128) {
                 int cmd = (msg[0] & 0xff) | ((msg[1] & 0xff) << 8)
@@ -3800,6 +3823,9 @@ public class MainActivity extends Activity {
     // work, modern-only sites will refuse -- MITM with a guest
     // CA is a later stage, not faked here).
     private volatile boolean netProxyRunning;
+    private java.net.DatagramSocket dnsSock;
+    private java.net.ServerSocket httpSrv;
+    private java.net.ServerSocket httpsSrv;
     private void startNetProxy() {
         if (netProxyRunning) return;
         netProxyRunning = true;
@@ -3823,6 +3849,8 @@ public class MainActivity extends Activity {
             java.net.DatagramSocket sock =
                 new java.net.DatagramSocket(18053,
                     java.net.InetAddress.getByName("127.0.0.1"));
+            dnsSock = sock;
+            if (!netProxyRunning) { sock.close(); return; }
             byte[] buf = new byte[2048];
             while (netProxyRunning) {
                 java.net.DatagramPacket pkt =
@@ -3845,7 +3873,8 @@ public class MainActivity extends Activity {
                 }).start();
             }
         } catch (Exception e) {
-            append("[net dns proxy: " + e + "]\n");
+            if (netProxyRunning)
+                append("[net dns proxy: " + e + "]\n");
         }
     }
     private byte[] dnsAnswer(byte[] q) {
@@ -3905,6 +3934,8 @@ public class MainActivity extends Activity {
         try {
             java.net.ServerSocket srv = new java.net.ServerSocket(
                 port, 50, java.net.InetAddress.getByName("127.0.0.1"));
+            if (tls) httpsSrv = srv; else httpSrv = srv;
+            if (!netProxyRunning) { srv.close(); return; }
             while (netProxyRunning) {
                 final java.net.Socket c = srv.accept();
                 new Thread(new Runnable() {
@@ -3914,7 +3945,8 @@ public class MainActivity extends Activity {
                 }).start();
             }
         } catch (Exception e) {
-            append("[net tcp proxy " + port + ": " + e + "]\n");
+            if (netProxyRunning)
+                append("[net tcp proxy " + port + ": " + e + "]\n");
         }
     }
     private void proxyConn(java.net.Socket c, boolean tls) {
@@ -4868,10 +4900,21 @@ public class MainActivity extends Activity {
             procs.clear();
         }
         propRunning = false;
+        // Release every host listener before any restart:
+        // auto-restart after FAIL rebinds property_service
+        // and died "Address already in use" (0.7.43 field)
+        // because the old abstract-namespace listener was
+        // still bound. Close server AND its bound socket,
+        // vold pair, and the net proxy ports; startStage2
+        // re-creates all of them.
         try {
             if (propServer != null) propServer.close();
         } catch (Exception ignored) {}
         propServer = null;
+        try {
+            if (propBound != null) propBound.close();
+        } catch (Exception ignored) {}
+        propBound = null;
         try {
             if (voldServer != null) voldServer.close();
         } catch (Exception ignored) {}
@@ -4880,6 +4923,19 @@ public class MainActivity extends Activity {
             if (voldBound != null) voldBound.close();
         } catch (Exception ignored) {}
         voldBound = null;
+        netProxyRunning = false;
+        try {
+            if (dnsSock != null) dnsSock.close();
+        } catch (Exception ignored) {}
+        dnsSock = null;
+        try {
+            if (httpSrv != null) httpSrv.close();
+        } catch (Exception ignored) {}
+        httpSrv = null;
+        try {
+            if (httpsSrv != null) httpsSrv.close();
+        } catch (Exception ignored) {}
+        httpsSrv = null;
         setLamp(0xFFD32F2F, "guest stopped");
         append("guest stopped.\n");
         saveLog();

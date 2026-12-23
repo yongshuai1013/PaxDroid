@@ -65,6 +65,8 @@ void guest_fwinit_start_log(const char *argv0);
 /* ---- служба свойств (патч 0080) ---- */
 /* Гостевой sun_path (до перевода под корень) — сокет службы свойств? */
 bool guest_fwinit_prop_path(const void *sockaddr, socklen_t len);
+/* Guest connect to that socket finished: journal ret (0 or -errno). */
+void guest_prop_connect_log(long ret);
 /* Успешный bind такого сокета: запомнить слушающий описатель. */
 void guest_fwinit_prop_listener(int fd);
 /* accept/accept4 на описателе lfd вернули newfd (или ошибку < 0). */
