@@ -1856,7 +1856,10 @@ public class MainActivity extends Activity {
         // ImageView.setImageBitmap+invalidate on the UI
         // thread competing with touch dispatch.
         fbView = new android.view.SurfaceView(this);
-        fbView.setBackgroundColor(0xFF000000);
+        // No fbView background: an opaque View background paints
+        // over the SurfaceView punch-hole (0.7.42 field: guest
+        // alive flips=24 nzFlip near-full-frame, screen black).
+        // root is already black; drawFbSurface drawColors black.
         fbView.getHolder().addCallback(
             new android.view.SurfaceHolder.Callback() {
             @Override public void surfaceCreated(
