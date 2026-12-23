@@ -2858,17 +2858,71 @@ public class MainActivity extends Activity {
 
     // sdk>=19 vendor HALs probe ion/kgsl; park so variant search
     // falls through to gralloc.default on the fake fb0.
+    // 0.7.45: occam ships lights/power only as .msm8960, so
+    // parking left no default at all and 4.4 died at
+    // BatteryService.<init> NPE + showBootMessage NPE
+    // (services=29, #114 field). Log the hw dir every boot as
+    // evidence, and seed lights/power .default from the parked
+    // vendor copy (guest's own binary, reversible: delete the
+    // .default file) when no default exists. lights/power HALs
+    // only write sysfs led/power nodes, which the skeleton
+    // already fakes; they do not probe ion/kgsl like gralloc.
     private void ensureHalDefault() {
         if (guestSdk() < 19) return;
         File hw = new File(guestRoot(), "system/lib/hw");
         File[] libs = hw.listFiles();
-        if (libs == null) return;
+        if (libs == null) {
+            append("hal: system/lib/hw missing\n");
+            return;
+        }
         for (int i = 0; i < libs.length; i++) {
             String n = libs[i].getName();
             if ((n.endsWith(".msm8960.so") || n.endsWith(".mako.so"))
                     && libs[i].renameTo(new File(hw, n + ".parked")))
                 append("taming: parked system/lib/hw/" + n
                     + " (HAL falls through to default)\n");
+        }
+        String[] seed = {"lights", "power"};
+        for (int i = 0; i < seed.length; i++) {
+            File def = new File(hw, seed[i] + ".default.so");
+            if (def.isFile()) continue;
+            File parked = new File(hw,
+                seed[i] + ".msm8960.so.parked");
+            if (!parked.isFile())
+                parked = new File(hw, seed[i] + ".mako.so.parked");
+            if (!parked.isFile()) {
+                append("hal: no " + seed[i]
+                    + ".default.so and no parked vendor copy\n");
+                continue;
+            }
+            try {
+                FileInputStream in = new FileInputStream(parked);
+                FileOutputStream out = new FileOutputStream(def);
+                byte[] buf = new byte[65536];
+                int r;
+                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                in.close();
+                out.close();
+                def.setReadable(true, false);
+                def.setExecutable(true, false);
+                append("hal: seeded system/lib/hw/" + seed[i]
+                    + ".default.so from parked vendor copy ("
+                    + def.length() + " bytes)\n");
+            } catch (Exception e) {
+                append("hal: seeding " + seed[i]
+                    + ".default.so failed: " + e + "\n");
+            }
+        }
+        libs = hw.listFiles();
+        if (libs != null) {
+            java.util.Arrays.sort(libs,
+                (a, b) -> a.getName().compareTo(b.getName()));
+            StringBuilder sb = new StringBuilder("hal: hw=[");
+            for (int i = 0; i < libs.length; i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(libs[i].getName());
+            }
+            append(sb.append("]\n").toString());
         }
     }
 
