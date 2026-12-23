@@ -2916,7 +2916,11 @@ public class MainActivity extends Activity {
         libs = hw.listFiles();
         if (libs != null) {
             java.util.Arrays.sort(libs,
-                (a, b) -> a.getName().compareTo(b.getName()));
+                new java.util.Comparator<File>() {
+                    public int compare(File a, File b) {
+                        return a.getName().compareTo(b.getName());
+                    }
+                });
             StringBuilder sb = new StringBuilder("hal: hw=[");
             for (int i = 0; i < libs.length; i++) {
                 if (i > 0) sb.append(", ");
