@@ -84,8 +84,12 @@ public final class Importer {
             Result r = new Result();
             r.fileCount = ext4.fileCount;
             r.totalBytes = ext4.totalBytes;
-            tame(guestRoot, lg);
             r.buildProps = parseBuildProp(new File(systemDir, "build.prop"), lg);
+            int sdk = 0;
+            try { sdk = Integer.parseInt(
+                r.buildProps.get("ro.build.version.sdk")); }
+            catch (Exception ignored) {}
+            tame(guestRoot, lg, sdk);
             checkKeyFiles(guestRoot, r, lg);
             lg.log("import complete: " + r.fileCount + " files, " + r.totalBytes + " bytes");
             return r;
@@ -105,6 +109,25 @@ public final class Importer {
         bin.reset();
         boolean isZip = n == 4 && magic[0] == 'P' && magic[1] == 'K'
                 && magic[2] == 3 && magic[3] == 4;
+        boolean isGzip = n >= 2 && (magic[0] & 0xff) == 0x1f
+                && (magic[1] & 0xff) == 0x8b;
+        if (isGzip) {
+            // occam-style factory .tgz wrapping image-*.zip.
+            File imageZip = scanTarGz(bin, tmp, lg);
+            if (imageZip == null)
+                throw new IOException("tgz contains no image-*.zip");
+            lg.log("input: factory tgz, inner image zip = "
+                    + imageZip.getName());
+            FileInputStream fis = new FileInputStream(imageZip);
+            try {
+                File[] inner = scanZip(
+                    new BufferedInputStream(fis, 65536), tmp, lg, "inner");
+                if (inner[0] == null)
+                    throw new IOException(
+                        "inner image zip contains no system.img");
+                return new File[]{inner[0], inner[1]};
+            } finally { fis.close(); imageZip.delete(); }
+        }
         if (!isZip) {
             lg.log("input: bare system.img (not a zip)");
             File sys = new File(tmp, "system.img");
@@ -120,10 +143,80 @@ public final class Importer {
                 if (inner[0] == null)
                     throw new IOException("inner image zip contains no system.img");
                 return new File[]{inner[0], inner[1]};
-            } finally { fis.close(); }
+            } finally { fis.close(); found[2].delete(); }
         }
         if (found[0] != null) lg.log("input: inner image zip (system.img at top level)");
         return new File[]{found[0], found[1]};
+    }
+
+    /** Streams a gzip tar; extracts only image-*.zip, skips the rest. */
+    private static File scanTarGz(InputStream in, File tmp, Log lg)
+            throws Exception {
+        InputStream tar = new BufferedInputStream(
+            new GZIPInputStream(in, 65536), 65536);
+        byte[] hdr = new byte[512];
+        byte[] buf = new byte[65536];
+        File imageZip = null;
+        while (true) {
+            int got = readUpTo(tar, hdr);
+            if (got == 0) break;
+            if (got < 512) throw new IOException("tar: truncated header");
+            boolean zero = true;
+            for (int i = 0; i < 512; i++) if (hdr[i] != 0) zero = false;
+            if (zero) break;
+            String name = tarStr(hdr, 0, 100);
+            String prefix = tarStr(hdr, 345, 155);
+            if (prefix.length() > 0) name = prefix + "/" + name;
+            long size = tarOctal(hdr, 124, 12);
+            char type = (char) hdr[156];
+            checkTraversal(name);
+            String base = name.substring(
+                name.lastIndexOf('/') + 1).toLowerCase();
+            boolean want = (type == '0' || type == 0)
+                && base.startsWith("image-") && base.endsWith(".zip");
+            if (want) {
+                imageZip = new File(tmp, base);
+                lg.log("tgz: extracting " + name + " (" + size + " bytes)");
+                OutputStream out = new BufferedOutputStream(
+                    new FileOutputStream(imageZip), 65536);
+                try { copyExact(tar, out, size, buf); }
+                finally { out.close(); }
+            } else {
+                skipBytes(tar, size, buf);
+            }
+            long pad = (512 - (size & 511)) & 511;
+            if (pad > 0) skipBytes(tar, pad, buf);
+        }
+        return imageZip;
+    }
+
+    private static String tarStr(byte[] b, int off, int len) {
+        int end = off;
+        while (end < off + len && b[end] != 0) end++;
+        return new String(b, off, end - off, UTF8);
+    }
+
+    private static long tarOctal(byte[] b, int off, int len)
+            throws IOException {
+        long v = 0; boolean any = false;
+        for (int i = off; i < off + len; i++) {
+            int c = b[i];
+            if (c == 0 || c == ' ') { if (any) break; else continue; }
+            if (c < '0' || c > '7')
+                throw new IOException("tar: bad octal size field");
+            v = (v << 3) + (c - '0'); any = true;
+        }
+        return v;
+    }
+
+    private static void copyExact(InputStream in, OutputStream out,
+            long n, byte[] buf) throws IOException {
+        long left = n;
+        while (left > 0) {
+            int r = in.read(buf, 0, (int) Math.min(buf.length, left));
+            if (r < 0) throw new IOException("tar: truncated entry");
+            out.write(buf, 0, r); left -= r;
+        }
     }
 
     /** Streams one zip level; extracts system.img/boot.img/image-*.zip only. */
@@ -384,12 +477,14 @@ public final class Importer {
 
     private static void makeSkeleton(File guestRoot, Log lg) throws IOException {
         String[] dirs = {"data", "dev/socket", "proc", "sys", "cache", "sdcard",
-                "system", "data/data", "data/system", "data/misc", "data/local/tmp"};
+                "system", "data/data", "data/system", "data/misc", "data/local/tmp",
+                "data/app-lib", "data/resource-cache", "data/misc/keychain",
+                "data/security", "storage/emulated/0", "mnt/shell/emulated"};
         for (int i = 0; i < dirs.length; i++) ensureDir(new File(guestRoot, dirs[i]));
         lg.log("skeleton: guest directories ready");
     }
 
-    private static void tame(File guestRoot, Log lg) throws IOException {
+    private static void tame(File guestRoot, Log lg, int sdk) throws IOException {
         StringBuilder sb = new StringBuilder();
         sb.append("# PaxDroid stage 1: services the host orchestrator does NOT start.\n");
         sb.append("# Files stay in the tree; parking is a host decision, nothing deleted.\n");
@@ -412,21 +507,35 @@ public final class Importer {
         // (field: lockscreen shows, no desktop). Park it out of the
         // package scan path so HOME goes straight to Launcher2.
         // Rename only, nothing deleted; reversible by hand.
-        String[] wizard = {"SetupWizard.apk", "SetupWizard.odex"};
+        String[] wizard = {"SetupWizard.apk", "SetupWizard.odex",
+                "LiveWallpapers.apk", "LiveWallpapers.odex"};
+        String[] appDirs = {"system/app/", "system/priv-app/"};
+        for (int d = 0; d < appDirs.length; d++)
         for (int i = 0; i < wizard.length; i++) {
-            File f = new File(guestRoot, "system/app/" + wizard[i]);
+            File f = new File(guestRoot, appDirs[d] + wizard[i]);
             File parked = new File(guestRoot,
-                    "system/app/" + wizard[i] + ".parked");
+                    appDirs[d] + wizard[i] + ".parked");
             if (f.isFile() && f.renameTo(parked))
-                lg.log("taming: parked system/app/" + wizard[i]
-                        + " -> " + wizard[i] + ".parked"
-                        + " (HOME goes to Launcher2)");
+                lg.log("taming: parked " + appDirs[d] + wizard[i]
+                        + " -> " + wizard[i] + ".parked");
             else if (parked.isFile())
-                lg.log("taming: system/app/" + wizard[i]
+                lg.log("taming: " + appDirs[d] + wizard[i]
                         + " already parked");
-            else
-                lg.log("taming: no system/app/" + wizard[i]
-                        + ", left alone");
+        }
+        // sdk>=19 vendor HALs (gralloc.msm8960 etc.) probe ion/kgsl
+        // nodes the guest does not have; park them so HAL variant
+        // search falls through to gralloc.default (fake fb0).
+        if (sdk >= 19) {
+            File hw = new File(guestRoot, "system/lib/hw");
+            File[] libs = hw.listFiles();
+            if (libs != null) for (int i = 0; i < libs.length; i++) {
+                String n = libs[i].getName();
+                if ((n.endsWith(".msm8960.so") || n.endsWith(".mako.so"))
+                        && libs[i].renameTo(
+                            new File(hw, n + ".parked")))
+                    lg.log("taming: parked system/lib/hw/" + n
+                            + " (HAL falls through to default)");
+            }
         }
     }
 

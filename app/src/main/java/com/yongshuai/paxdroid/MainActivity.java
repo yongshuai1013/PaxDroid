@@ -2516,6 +2516,52 @@ public class MainActivity extends Activity {
         return p;
     }
 
+    private int guestSdkCache = -1;
+    private String guestSdkRoot = null;
+    private int guestSdk() {
+        String root = guestRoot().getAbsolutePath();
+        if (guestSdkCache >= 0 && root.equals(guestSdkRoot))
+            return guestSdkCache;
+        guestSdkRoot = root;
+        int sdk = 0;
+        try {
+            BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(new File(guestRoot(),
+                    "system/build.prop")), StandardCharsets.UTF_8));
+            String line;
+            while ((line = r.readLine()) != null)
+                if (line.startsWith("ro.build.version.sdk="))
+                    sdk = Integer.parseInt(line.substring(21).trim());
+            r.close();
+        } catch (Exception ignored) {}
+        guestSdkCache = sdk;
+        return sdk;
+    }
+
+    // ramdisk/init.environ.rc exports (BOOTCLASSPATH etc.) for
+    // sdk>=19 guests; the 2.3 hardcoded list lacks conscrypt/
+    // framework2/... and zygote preload dies on missing classes.
+    private java.util.HashMap<String, String> guestEnvironRc() {
+        java.util.HashMap<String, String> m =
+            new java.util.HashMap<String, String>();
+        try {
+            BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(new File(guestRoot(),
+                    "ramdisk/init.environ.rc")), StandardCharsets.UTF_8));
+            String line;
+            while ((line = r.readLine()) != null) {
+                line = line.trim();
+                if (!line.startsWith("export ")) continue;
+                String rest = line.substring(7).trim();
+                int sp = rest.indexOf(' ');
+                if (sp > 0) m.put(rest.substring(0, sp),
+                    rest.substring(sp + 1).trim());
+            }
+            r.close();
+        } catch (Exception ignored) {}
+        return m;
+    }
+
     private java.util.HashMap<String, String> guestEnv(int uid, int gid) {
         java.util.HashMap<String, String> env =
             new java.util.HashMap<String, String>();
@@ -2583,6 +2629,30 @@ public class MainActivity extends Activity {
             + "/system/framework/android.policy.jar:"
             + "/system/framework/services.jar:"
             + "/system/framework/core-junit.jar");
+        if (guestSdk() >= 19) {
+            java.util.HashMap<String, String> rc = guestEnvironRc();
+            String[] keys = {"BOOTCLASSPATH", "LD_LIBRARY_PATH", "PATH"};
+            for (int i = 0; i < keys.length; i++)
+                if (rc.containsKey(keys[i]))
+                    env.put(keys[i], rc.get(keys[i]));
+            if (!rc.containsKey("BOOTCLASSPATH"))
+                env.put("BOOTCLASSPATH",
+                    "/system/framework/core.jar"
+                    + ":/system/framework/conscrypt.jar"
+                    + ":/system/framework/okhttp.jar"
+                    + ":/system/framework/core-junit.jar"
+                    + ":/system/framework/bouncycastle.jar"
+                    + ":/system/framework/ext.jar"
+                    + ":/system/framework/framework.jar"
+                    + ":/system/framework/framework2.jar"
+                    + ":/system/framework/telephony-common.jar"
+                    + ":/system/framework/voip-common.jar"
+                    + ":/system/framework/mms-common.jar"
+                    + ":/system/framework/android.policy.jar"
+                    + ":/system/framework/services.jar"
+                    + ":/system/framework/webviewchromium.jar");
+            env.put("EXTERNAL_STORAGE", "/storage/emulated/0");
+        }
         env.put("ANDROID_BOOTLOGO", "0");
         env.put("ASEC_MOUNTPOINT", "/mnt/asec");
         env.put("LOOP_MOUNTPOINT", "/mnt/obb");
@@ -2677,7 +2747,10 @@ public class MainActivity extends Activity {
             "sys/class/power_supply/ac",
             "sys/class/power_supply/usb", "dev", "dev/input",
             "sys/class/net", "sys/class/net/lo",
-            "sys/class/backlight/s5p_bl"};
+            "sys/class/backlight/s5p_bl",
+            "data/app-lib", "data/resource-cache",
+            "data/misc/keychain", "data/security",
+            "storage/emulated/0", "mnt/shell/emulated"};
         for (int i = 0; i < dirs.length; i++)
             new File(guestRoot(), dirs[i]).mkdirs();
         // Stock init.rc symlinks /system/etc -> /etc; without
@@ -2741,20 +2814,35 @@ public class MainActivity extends Activity {
     // Rename only, reversible; shape logged every start.
     private void ensureNoSetupWizard() {
         String[] wizard = {"SetupWizard.apk", "SetupWizard.odex"};
+        String[] dirs = {"system/app/", "system/priv-app/"};
+        for (int d = 0; d < dirs.length; d++)
         for (int i = 0; i < wizard.length; i++) {
-            File f = new File(guestRoot(), "system/app/" + wizard[i]);
+            File f = new File(guestRoot(), dirs[d] + wizard[i]);
             File parked = new File(guestRoot(),
-                "system/app/" + wizard[i] + ".parked");
+                dirs[d] + wizard[i] + ".parked");
             if (f.isFile() && f.renameTo(parked))
-                append("taming: parked system/app/" + wizard[i]
-                    + " -> " + wizard[i] + ".parked"
-                    + " (HOME goes to Launcher2)\n");
+                append("taming: parked " + dirs[d] + wizard[i]
+                    + " -> " + wizard[i] + ".parked\n");
             else if (parked.isFile())
-                append("taming: system/app/" + wizard[i]
-                    + " already parked (HOME goes to Launcher2)\n");
-            else
-                append("taming: no system/app/" + wizard[i]
-                    + ", left alone\n");
+                append("taming: " + dirs[d] + wizard[i]
+                    + " already parked\n");
+        }
+        ensureHalDefault();
+    }
+
+    // sdk>=19 vendor HALs probe ion/kgsl; park so variant search
+    // falls through to gralloc.default on the fake fb0.
+    private void ensureHalDefault() {
+        if (guestSdk() < 19) return;
+        File hw = new File(guestRoot(), "system/lib/hw");
+        File[] libs = hw.listFiles();
+        if (libs == null) return;
+        for (int i = 0; i < libs.length; i++) {
+            String n = libs[i].getName();
+            if ((n.endsWith(".msm8960.so") || n.endsWith(".mako.so"))
+                    && libs[i].renameTo(new File(hw, n + ".parked")))
+                append("taming: parked system/lib/hw/" + n
+                    + " (HAL falls through to default)\n");
         }
     }
 
@@ -2775,15 +2863,17 @@ public class MainActivity extends Activity {
     // Launcher falls back to a static wallpaper.
     private void ensureNoLiveWallpaper() {
         String[] lw = {"LiveWallpapers.apk", "LiveWallpapers.odex"};
+        String[] dirs = {"system/app/", "system/priv-app/"};
+        for (int d = 0; d < dirs.length; d++)
         for (int i = 0; i < lw.length; i++) {
-            File f = new File(guestRoot(), "system/app/" + lw[i]);
+            File f = new File(guestRoot(), dirs[d] + lw[i]);
             File parked = new File(guestRoot(),
-                "system/app/" + lw[i] + ".parked");
+                dirs[d] + lw[i] + ".parked");
             if (f.isFile() && f.renameTo(parked))
-                append("taming: parked system/app/" + lw[i]
+                append("taming: parked " + dirs[d] + lw[i]
                     + " (RenderScript GL loop)\n");
             else if (parked.isFile())
-                append("taming: system/app/" + lw[i]
+                append("taming: " + dirs[d] + lw[i]
                     + " already parked\n");
         }
     }
@@ -3946,9 +4036,6 @@ public class MainActivity extends Activity {
             {"net.hostname", "localhost"},
             {"ro.config.nocheckin", "1"},
             {"ro.sf.lcd_density", "240"},
-            {"dalvik.vm.heapsize", "32m"},
-            {"dalvik.vm.heapstartsize", "5m"},
-            {"dalvik.vm.heapgrowthlimit", "32m"},
             {"ro.com.android.dataroaming", "false"},
             {"ro.setupwizard.mode", "DISABLED"},
             // 2.3 SystemServer registers a null BluetoothService
@@ -3981,6 +4068,17 @@ public class MainActivity extends Activity {
             {"dhcp.eth0.mask", "255.255.255.0"},
         };
         for (int i = 0; i < kv.length; i++) props.set(kv[i][0], kv[i][1]);
+        // Heap seeds are 2.3-sized; 32m growth limit OOMs a 4.4
+        // system_server. sdk>=19 keeps build.prop-class values.
+        if (guestSdk() >= 19) {
+            props.set("dalvik.vm.heapsize", "512m");
+            props.set("dalvik.vm.heapstartsize", "8m");
+            props.set("dalvik.vm.heapgrowthlimit", "192m");
+        } else {
+            props.set("dalvik.vm.heapsize", "32m");
+            props.set("dalvik.vm.heapstartsize", "5m");
+            props.set("dalvik.vm.heapgrowthlimit", "32m");
+        }
         // User persist.* choices (language/timezone) win over
         // the defaults above; defaults only fill missing.
         loadPersistProps();
@@ -4572,13 +4670,21 @@ public class MainActivity extends Activity {
             // launcher shape as keystore/installd.
             File dbusSock = new File(guestRoot(),
                 "dev/socket/dbus");
-            Process dbProc = spawnGuest("dbus",
-                "/system/bin/dbus-daemon",
-                new String[]{"--system", "--nofork"},
-                1002, 1002, "dbus");
-            Thread.sleep(800);
-            append("dbus alive: " + isAlive(dbProc)
-                + " socket=" + dbusSock.exists() + "\n");
+            // 4.2+ guests (Bluedroid) have no dbus-daemon; spawn
+            // only when the binary exists, log the skip.
+            if (new File(guestRoot(),
+                    "system/bin/dbus-daemon").isFile()) {
+                Process dbProc = spawnGuest("dbus",
+                    "/system/bin/dbus-daemon",
+                    new String[]{"--system", "--nofork"},
+                    1002, 1002, "dbus");
+                Thread.sleep(800);
+                append("dbus alive: " + isAlive(dbProc)
+                    + " socket=" + dbusSock.exists() + "\n");
+            } else {
+                append("dbus: no system/bin/dbus-daemon"
+                    + " in guest, skipped\n");
+            }
             Process zyProc = spawnGuest("zygote",
                 "/system/bin/app_process",
                 new String[]{"-Xzygote", "/system/bin", "--zygote",
