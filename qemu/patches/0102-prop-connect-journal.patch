@@ -17,7 +17,7 @@ Behaviour of connect itself is unchanged.
 
 --- a/linux-user/syscall.c
 +++ b/linux-user/syscall.c
-@@ -3438,13 +3438,21 @@
+@@ -3438,14 +3438,22 @@
      if (ret)
          return ret;
  
